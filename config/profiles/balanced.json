@@ -1,0 +1,14 @@
+{
+  "id": "balanced",
+  "label": "Balanced",
+  "extreme": false,
+  "actions": [
+    { "id": "cpu.set_governor", "args": { "governor": "schedutil" } },
+    { "id": "gpu.set_governor", "args": { "governor": "msm-adreno-tz" } },
+    { "id": "thermal.set_profile", "args": { "profile": "default" } },
+    { "id": "charging.reset", "args": {} },
+    { "id": "doze.set_aggressive", "args": { "enabled": 0 } },
+    { "id": "network.set_screenoff_data", "args": { "enabled": 0 } },
+    { "id": "screen.set_refresh", "args": { "rate": 120 } }
+  ]
+}

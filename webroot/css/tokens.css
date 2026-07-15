@@ -1,0 +1,163 @@
+/* ============================================================================
+   VOLTCLAMP — WebUI Design Tokens  (WS4 design contract)
+   ----------------------------------------------------------------------------
+   Dark-first cockpit / diagnostics console for a ROOT battery-saving module,
+   rendered inside the KernelSU / MMRL manager WebView AND as plain static files
+   in a desktop browser (primary target 1280x800, reflows to phone width).
+
+   Source palette: design/voltclamp/tokens.css (Designer — VOLTCLAMP, electric
+   charged-lime primary). Here we (1) re-declare the raw VOLTCLAMP brand values
+   as the single swap point, then (2) map the DESIGN.md SEMANTIC vocabulary onto
+   them so every component reaches for tokens by semantic name. Swapping brand =
+   editing the --vc-* block only.
+   ============================================================================ */
+
+:root {
+  color-scheme: dark;
+
+  /* ======================================================================
+     BRAND SOURCE — VOLTCLAMP (the single accent swap point)
+     ====================================================================== */
+  --vc-bg:            #080B0C;
+  --vc-surface:       #10161A;
+  --vc-surface-2:     #171F24;
+  --vc-surface-3:     #1F2A30;
+  --vc-overlay:       rgba(4, 7, 8, 0.72);
+
+  --vc-border:        #24323A;
+  --vc-border-strong: #354852;
+  --vc-border-faint:  rgba(255, 255, 255, 0.06);
+
+  --vc-text:          #E9F4F1;
+  --vc-text-muted:    #93A8A4;
+  --vc-text-faint:    #5E736E;
+  --vc-text-on-accent:#08110A;
+
+  --vc-primary:       #B6FF2E;
+  --vc-primary-dim:   #8FCC24;
+  --vc-primary-soft:  rgba(182, 255, 46, 0.12);
+
+  --vc-amber:         #FFB020;
+  --vc-amber-soft:    rgba(255, 176, 32, 0.14);
+
+  --vc-danger:        #FF4D4D;
+  --vc-danger-soft:   rgba(255, 77, 77, 0.14);
+
+  --vc-info:          #37D0FF;
+  --vc-info-soft:     rgba(55, 208, 255, 0.14);
+
+  --vc-success:       #34E27A;
+  --vc-success-soft:  rgba(52, 226, 122, 0.14);
+
+  --vc-gauge-cold:    #37D0FF;
+  --vc-gauge-ok:      #B6FF2E;
+  --vc-gauge-warm:    #FFB020;
+  --vc-gauge-hot:     #FF4D4D;
+
+  /* ======================================================================
+     SEMANTIC VOCABULARY (DESIGN.md) — reach for THESE in components
+     ====================================================================== */
+
+  /* -- color: surfaces ---------------------------------------------------- */
+  --bg:            var(--vc-bg);
+  --surface:       var(--vc-surface);
+  --surface-2:     var(--vc-surface-2);
+  --surface-3:     var(--vc-surface-3);
+  --overlay:       var(--vc-overlay);
+
+  /* -- color: borders ----------------------------------------------------- */
+  --border:        var(--vc-border);
+  --border-strong: var(--vc-border-strong);
+  --border-faint:  var(--vc-border-faint);
+
+  /* -- color: text -------------------------------------------------------- */
+  --text:          var(--vc-text);
+  --text-muted:    var(--vc-text-muted);
+  --text-faint:    var(--vc-text-faint);
+
+  /* -- color: brand accent + states -------------------------------------- */
+  --primary:          var(--vc-primary);
+  --primary-dim:      var(--vc-primary-dim);
+  --primary-soft:     var(--vc-primary-soft);
+  --primary-contrast: var(--vc-text-on-accent);
+
+  --success:      var(--vc-success);
+  --success-soft: var(--vc-success-soft);
+  --warning:      var(--vc-amber);
+  --warning-soft: var(--vc-amber-soft);
+  --danger:       var(--vc-danger);
+  --danger-soft:  var(--vc-danger-soft);
+  --info:         var(--vc-info);
+  --info-soft:    var(--vc-info-soft);
+
+  /* -- color: gauges / tracks / fills ------------------------------------ */
+  --track:      var(--vc-border);
+  --fill:       var(--vc-primary);
+  --gauge-cold: var(--vc-gauge-cold);
+  --gauge-ok:   var(--vc-gauge-ok);
+  --gauge-warm: var(--vc-gauge-warm);
+  --gauge-hot:  var(--vc-gauge-hot);
+
+  /* -- elevation / glow --------------------------------------------------- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.6);
+  --glow-primary: 0 0 0 1px rgba(182, 255, 46, 0.40), 0 0 18px rgba(182, 255, 46, 0.24);
+  --glow-danger:  0 0 0 1px rgba(255, 77, 77, 0.55), 0 0 22px rgba(255, 77, 77, 0.30);
+
+  /* -- typography --------------------------------------------------------- */
+  --font-sans: system-ui, -apple-system, "Roboto", "Segoe UI", "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", "Roboto Mono", ui-monospace, "SF Mono",
+               "Cascadia Code", Consolas, monospace;
+
+  --fs-xs:   0.75rem;   /* 12px */
+  --fs-sm:   0.875rem;  /* 14px */
+  --fs-base: 1rem;      /* 16px */
+  --fs-lg:   1.25rem;   /* 20px */
+  --fs-xl:   1.75rem;   /* 28px */
+  --fs-stat: 2.125rem;  /* 34px big readouts */
+
+  --fw-regular:  400;
+  --fw-medium:   500;
+  --fw-semibold: 600;
+  --fw-bold:     700;
+
+  --lh-tight:    1.2;
+  --lh-normal:   1.5;
+  --tracking-caps: 0.08em;
+
+  /* -- spacing (4px base scale) ------------------------------------------ */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+
+  /* -- radius ------------------------------------------------------------- */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+
+  /* -- controls ----------------------------------------------------------- */
+  --control-h:  40px;
+  --toggle-off: var(--vc-toggle-off, #35484F);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--primary);
+  --focus-ring-danger: 0 0 0 2px var(--bg), 0 0 0 4px var(--danger);
+
+  /* -- motion ------------------------------------------------------------- */
+  --dur-fast: 120ms;
+  --dur:      200ms;
+  --ease:     cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* -- layout ------------------------------------------------------------- */
+  --maxw: 1360px;     /* desktop content cap (control panel) */
+  --z-sticky: 40;
+  --z-modal:  100;
+}
+
+/* Optional light variant is out of scope for v1 (dark is primary + default). */

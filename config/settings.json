@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "activeProfile": "balanced",
+  "extremeConfirmed": false,
+  "schedule": {
+    "enabled": false,
+    "rules": []
+  },
+  "overrides": {}
+}

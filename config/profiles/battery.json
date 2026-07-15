@@ -1,0 +1,16 @@
+{
+  "id": "battery",
+  "label": "Battery",
+  "extreme": false,
+  "actions": [
+    { "id": "cpu.set_governor", "args": { "governor": "powersave" } },
+    { "id": "cpu.set_max_freq", "args": { "freq": 1800000 } },
+    { "id": "cpu.set_min_freq", "args": { "freq": 300000 } },
+    { "id": "gpu.set_governor", "args": { "governor": "powersave" } },
+    { "id": "thermal.set_profile", "args": { "profile": "moderate" } },
+    { "id": "charging.set_limit", "args": { "limit": 80 } },
+    { "id": "doze.set_aggressive", "args": { "enabled": 1 } },
+    { "id": "network.set_screenoff_data", "args": { "enabled": 1 } },
+    { "id": "screen.set_refresh", "args": { "rate": 60 } }
+  ]
+}
