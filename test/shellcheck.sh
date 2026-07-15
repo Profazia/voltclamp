@@ -15,12 +15,12 @@ set -u
 
 # Resolve repo root as the parent of this script's dir, so the gate works from
 # any working directory.
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 SHELLCHECK=${SHELLCHECK:-shellcheck}
 
 if ! command -v "$SHELLCHECK" >/dev/null 2>&1; then
-    printf 'ERROR: shellcheck not found (set $SHELLCHECK to its path)\n' >&2
+    printf 'ERROR: shellcheck binary not found (set the SHELLCHECK env var to its path)\n' >&2
     exit 2
 fi
 
