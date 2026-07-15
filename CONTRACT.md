@@ -5,8 +5,9 @@ CSO threat-model lands; its Critical/High controls are folded in before WS1 ship
 invent an exec path, action name, param shape, or file location outside this document.
 If you need something not here, raise it via `ask_peer` to the CTO — do not guess.
 
-Module name/brand: pending Designer (referred to as `$MODID` below — use the value in
-`module.prop`, never hardcode a literal elsewhere).
+Module name/brand: **CONFIRMED — VoltClamp**. `$MODID` = `voltclamp`; `module.prop` id =
+`voltclamp`; MODDIR = `/data/adb/modules/voltclamp`; escape file = `/sdcard/.voltclamp_safe`.
+Read the value from `module.prop` where practical; the literal `voltclamp` is the confirmed id.
 
 ---
 

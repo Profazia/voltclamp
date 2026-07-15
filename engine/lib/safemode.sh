@@ -53,14 +53,17 @@ safemode_modid() {
 
 # --- escape-file paths ----------------------------------------------------
 
+# The sdcard base dirs are overridable ONLY for device-free testing via
+# $SAFEMODE_SDCARD / $SAFEMODE_STORAGE. On a real device both are unset, so the
+# canonical /sdcard paths are used exactly as documented.
 safemode_escape_file() {
     _sm_id=$(safemode_modid) || return 1
-    printf '/sdcard/.%s_safe' "$_sm_id"
+    printf '%s/.%s_safe' "${SAFEMODE_SDCARD:-/sdcard}" "$_sm_id"
 }
 
 safemode_escape_file_fallback() {
     _sm_id=$(safemode_modid) || return 1
-    printf '/storage/emulated/0/.%s_safe' "$_sm_id"
+    printf '%s/.%s_safe' "${SAFEMODE_STORAGE:-/storage/emulated/0}" "$_sm_id"
 }
 
 # --- detection ------------------------------------------------------------

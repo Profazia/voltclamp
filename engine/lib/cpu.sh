@@ -53,6 +53,8 @@ _vc_arr() {
 }
 _vc_bool() { [ "$1" = 1 ] && printf 'true' || printf 'false'; }
 _vc_dry() { dryrun && printf 'true' || printf 'false'; }
+# applied/verified are true on a real write (success path), false on dry-run preview
+_wr_flag() { dryrun && printf 'false' || printf 'true'; }
 
 # --- topology discovery -------------------------------------------------------
 _cpu_policies() {
@@ -211,7 +213,7 @@ act_cpu_set_governor() {
   for _p in $(_cpu_policies); do
     _apply_node "$_p/cpufreq/scaling_governor" "$_gov" || { _revert_all; reply false "$_FAILCODE" '{}' "$_FAILMSG"; }
   done
-  reply true 0 "{\"applied\":\"$(_vc_esc "$_gov")\",\"policies\":$_APPLIED,\"dryrun\":$(_vc_dry)}" null
+  reply true 0 "{\"applied\":$(_wr_flag),\"value\":\"$(_vc_esc "$_gov")\",\"dryrun\":$(_vc_dry),\"verified\":$(_wr_flag),\"policies\":$_APPLIED}" null
 }
 
 act_cpu_get_freqs() {
@@ -251,7 +253,7 @@ _cpu_set_freq() { # <which> <mode>
     _c=$(_choose_freq "$_mode" "$_c" $_av)
     _apply_node "$_p/cpufreq/$_which" "$_c" || { _revert_all; reply false "$_FAILCODE" '{}' "$_FAILMSG"; }
   done
-  reply true 0 "{\"requested\":$_freq,\"unit\":\"kHz\",\"policies\":$_APPLIED,\"dryrun\":$(_vc_dry)}" null
+  reply true 0 "{\"applied\":$(_wr_flag),\"value\":$_freq,\"unit\":\"kHz\",\"dryrun\":$(_vc_dry),\"verified\":$(_wr_flag),\"policies\":$_APPLIED}" null
 }
 act_cpu_set_max_freq() { _cpu_set_freq scaling_max_freq max; }
 act_cpu_set_min_freq() { _cpu_set_freq scaling_min_freq min; }
@@ -288,7 +290,7 @@ act_cpu_set_core() {
   node_exists "$_node" || reply true 44 "{\"supported\":false,\"skipped\":true,\"reason\":\"core hotplug not controllable\",\"core\":$_core}" null
   _reset_apply
   _apply_node "$_node" "$_val" || reply false "$_FAILCODE" '{}' "$_FAILMSG"
-  reply true 0 "{\"core\":$_core,\"online\":$(_vc_bool "$_val"),\"dryrun\":$(_vc_dry)}" null
+  reply true 0 "{\"applied\":$(_wr_flag),\"value\":$(_vc_bool "$_val"),\"core\":$_core,\"dryrun\":$(_vc_dry),\"verified\":$(_wr_flag)}" null
 }
 
 act_cpu_status() {

@@ -69,7 +69,7 @@ a { color: var(--info); }
 .app {
   max-width: var(--maxw);
   margin: 0 auto;
-  padding: 0 var(--s-5) var(--s-8);
+  padding: 0 var(--s-4) var(--s-7);
 }
 
 /* ---------------------------------------------------------------------------
@@ -84,8 +84,8 @@ a { color: var(--info); }
 }
 .topbar__inner {
   max-width: var(--maxw); margin: 0 auto;
-  padding: var(--s-4) var(--s-5);
-  display: flex; align-items: center; gap: var(--s-5);
+  padding: var(--s-3) var(--s-4);
+  display: flex; align-items: center; gap: var(--s-3);
   flex-wrap: wrap;
 }
 
@@ -107,26 +107,29 @@ a { color: var(--info); }
   font-family: var(--font-mono); letter-spacing: 0.04em; margin-top: 3px;
 }
 
-.topbar__spacer { flex: 1 1 auto; }
+/* Spacer only pushes profiles right on wide screens; hidden on mobile. */
+.topbar__spacer { display: none; }
 
-/* Segmented profile switcher */
+/* Segmented profile switcher — mobile-first: full width, buttons share row */
 .profiles {
-  display: flex; align-items: center; gap: var(--s-4);
-  flex-wrap: wrap;
+  display: flex; align-items: center; gap: var(--s-3);
+  flex-wrap: wrap; width: 100%;
 }
 .segmented {
   display: inline-flex; padding: 4px; gap: 4px;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-pill);
+  flex: 1 1 auto;
 }
+.segmented__btn { flex: 1 1 0; }
 .segmented__btn {
   appearance: none; border: 0; cursor: pointer;
   font: inherit; font-weight: var(--fw-semibold); font-size: var(--fs-sm);
   color: var(--text-muted);
   background: transparent;
-  padding: 8px var(--s-4); min-height: 36px;
+  padding: 8px var(--s-3); min-height: 38px;
   border-radius: var(--r-pill);
-  display: inline-flex; align-items: center; gap: var(--s-2);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
   transition: color var(--dur) var(--ease), background var(--dur) var(--ease),
               box-shadow var(--dur) var(--ease);
   white-space: nowrap;
@@ -197,10 +200,10 @@ a { color: var(--info); }
    Panel grid
    --------------------------------------------------------------------------- */
 .grid {
-  margin-top: var(--s-6);
+  margin-top: var(--s-5);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: var(--s-5);
+  grid-template-columns: 1fr;      /* mobile-first: single column */
+  gap: var(--s-4);
   align-items: start;
 }
 
@@ -455,6 +458,19 @@ a { color: var(--info); }
 .empty {
   text-align: center; color: var(--text-faint); font-size: var(--fs-sm);
   padding: var(--s-5) var(--s-3); font-family: var(--font-mono);
+}
+
+/* Scrollable body for long list panels (wakelock / bloat) */
+.panel--list .panel__body { max-height: 460px; overflow-y: auto; }
+.panel--list .panel__body::-webkit-scrollbar { width: 10px; }
+.panel--list .panel__body::-webkit-scrollbar-thumb {
+  background: var(--surface-3); border-radius: var(--r-pill);
+  border: 3px solid var(--surface);
+}
+.panel--list .row__label { min-width: 0; }
+.panel--list .row__label > :first-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: var(--fs-xs);
 }
 
 /* ---------------------------------------------------------------------------

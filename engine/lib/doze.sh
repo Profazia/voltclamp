@@ -68,9 +68,9 @@ act_doze_set_aggressive() {
 
 	_dsa_rc=0
 	if [ "$_dsa_on" -eq 1 ]; then
-		run_cmd settings put global device_idle_constants "$DOZE_AGGRESSIVE_CONSTANTS" >/dev/null 2>&1 || _dsa_rc=$?
+		run_cmd settings put global device_idle_constants "$DOZE_AGGRESSIVE_CONSTANTS" || _dsa_rc=$?
 	else
-		run_cmd settings delete global device_idle_constants >/dev/null 2>&1 || _dsa_rc=$?
+		run_cmd settings delete global device_idle_constants || _dsa_rc=$?
 	fi
 	if [ "$_dsa_rc" -ne 0 ] && ! dryrun; then
 		reply false 45 '{}' "failed to update doze constants"
@@ -87,9 +87,9 @@ act_doze_force_idle() {
 	fi
 
 	# Ensure deep idle is enabled, then force the device into it immediately.
-	run_cmd dumpsys deviceidle enable deep >/dev/null 2>&1 || :
+	run_cmd dumpsys deviceidle enable deep || :
 	_dfi_rc=0
-	run_cmd dumpsys deviceidle force-idle >/dev/null 2>&1 || _dfi_rc=$?
+	run_cmd dumpsys deviceidle force-idle || _dfi_rc=$?
 	if [ "$_dfi_rc" -ne 0 ] && ! dryrun; then
 		reply false 45 '{}' "failed to force idle"
 	fi
@@ -103,10 +103,10 @@ act_doze_reset() {
 	fi
 
 	if command -v dumpsys >/dev/null 2>&1; then
-		run_cmd dumpsys deviceidle unforce >/dev/null 2>&1 || :
+		run_cmd dumpsys deviceidle unforce || :
 	fi
 	if command -v settings >/dev/null 2>&1; then
-		run_cmd settings delete global device_idle_constants >/dev/null 2>&1 || :
+		run_cmd settings delete global device_idle_constants || :
 	fi
 
 	reply true 0 "$(printf '{"reset":true,"dryRun":%s}' "$(_doze_dryrun_bool)")" ""

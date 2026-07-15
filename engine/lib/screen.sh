@@ -158,17 +158,16 @@ act_screen_set_refresh() {
 		reply true 44 '{"supported":false,"skipped":true}' ""
 	fi
 
-	run_cmd settings put system peak_refresh_rate "$_sr_rate" >/dev/null 2>&1 || :
-	run_cmd settings put system min_refresh_rate "$_sr_rate" >/dev/null 2>&1 || :
+	run_cmd settings put system peak_refresh_rate "$_sr_rate" || :
+	run_cmd settings put system min_refresh_rate "$_sr_rate" || :
 
 	reply true 0 "$(printf '{"rate":%s,"dryRun":%s}' "$_sr_rate" "$(_screen_dryrun_bool)")" ""
 }
 
 act_screen_set_resolution() {
-	_srz_confirm=$(arg confirm "0")
-	if [ "$_srz_confirm" != "1" ]; then
-		reply false 60 '{}' "resolution change is an extreme action; confirm required"
-	fi
+	# EXTREME (§9.8): requires the persisted extremeConfirmed flag AND per-call
+	# confirm:1. require_extreme emits code 60 and exits if either is missing.
+	require_extreme
 
 	_srz_w=$(arg width)
 	_srz_h=$(arg height)
@@ -181,7 +180,7 @@ act_screen_set_resolution() {
 
 	# Both are validated integers; the WxH token is assembled from validated ints only.
 	_srz_size="${_srz_w}x${_srz_h}"
-	run_cmd wm size "$_srz_size" >/dev/null 2>&1 || :
+	run_cmd wm size "$_srz_size" || :
 
 	reply true 0 "$(printf '{"width":%s,"height":%s,"dryRun":%s}' \
 		"$_srz_w" "$_srz_h" "$(_screen_dryrun_bool)")" ""
@@ -192,8 +191,8 @@ act_screen_set_brightness() {
 	validate_int_range "$_sbr_value" 0 255 value
 
 	if _screen_settings_available; then
-		run_cmd settings put system screen_brightness_mode 0 >/dev/null 2>&1 || :
-		run_cmd settings put system screen_brightness "$_sbr_value" >/dev/null 2>&1 || :
+		run_cmd settings put system screen_brightness_mode 0 || :
+		run_cmd settings put system screen_brightness "$_sbr_value" || :
 		if ! dryrun; then
 			_sbr_got=$(settings get system screen_brightness 2>/dev/null | tr -d '\r')
 			if [ "$_sbr_got" != "$_sbr_value" ]; then
@@ -231,12 +230,12 @@ act_screen_reset() {
 	fi
 
 	if _screen_wm_available; then
-		run_cmd wm size reset >/dev/null 2>&1 || :
+		run_cmd wm size reset || :
 	fi
 	if _screen_settings_available; then
-		run_cmd settings delete system peak_refresh_rate >/dev/null 2>&1 || :
-		run_cmd settings delete system min_refresh_rate >/dev/null 2>&1 || :
-		run_cmd settings put system screen_brightness_mode 1 >/dev/null 2>&1 || :
+		run_cmd settings delete system peak_refresh_rate || :
+		run_cmd settings delete system min_refresh_rate || :
+		run_cmd settings put system screen_brightness_mode 1 || :
 	fi
 
 	reply true 0 "$(printf '{"reset":true,"dryRun":%s}' "$(_screen_dryrun_bool)")" ""

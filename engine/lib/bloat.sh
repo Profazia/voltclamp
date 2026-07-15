@@ -39,7 +39,7 @@ _bloat_require_safe_pkg() {
 # Return 0 if the package is on the C7 deny-list (protected), 1 otherwise.
 # Matched case-insensitively against exact ids and substring/suffix patterns.
 _bloat_is_protected() {
-	_bip=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+	_bip=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
 	case "$_bip" in
 	com.android.systemui | com.android.systemui.plugin | \
 		com.android.phone | com.android.server.telecom | \
@@ -154,7 +154,7 @@ act_bloat_disable() {
 	fi
 
 	_bd_rc=0
-	run_cmd pm disable-user --user 0 "$_bd_pkg" >/dev/null 2>&1 || _bd_rc=$?
+	run_cmd pm disable-user --user 0 "$_bd_pkg" || _bd_rc=$?
 	if [ "$_bd_rc" -ne 0 ] && ! dryrun; then
 		reply false 45 '{}' "failed to disable package"
 	fi
@@ -172,7 +172,7 @@ act_bloat_enable() {
 	fi
 
 	_be_rc=0
-	run_cmd pm enable "$_be_pkg" >/dev/null 2>&1 || _be_rc=$?
+	run_cmd pm enable "$_be_pkg" || _be_rc=$?
 	if [ "$_be_rc" -ne 0 ] && ! dryrun; then
 		reply false 45 '{}' "failed to enable package"
 	fi

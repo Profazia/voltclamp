@@ -530,11 +530,16 @@
         spec.hint ? el("span", { class: "row__hint", text: spec.hint }) : null,
       ]);
 
-      const valueNode = el("span", { class: "row__value mono" });
-      if (valueStr != null) valueNode.innerHTML = valueStr;
-      else valueNode.textContent = "—";
+      const ctype = spec.control && spec.control.type;
+      const wide = ctype === "select" || ctype === "slider"; // full-width, 2nd line
+      // readonly + toggle + button share one line; an unavailable row drops the
+      // "not supported" note to its own full-width line for legibility.
+      const inline = available && !wide;
 
-      const inline = spec.control && spec.control.type === "toggle";
+      const valueNode = el("span", { class: "row__value mono" });
+      if (valueStr != null && valueStr !== "") valueNode.innerHTML = valueStr;
+      else if (!spec.control) valueNode.textContent = "—";
+
       const row = el("div", {
         class: "row" + (inline ? " row--inline" : ""),
         dataset: { available: String(available) },
@@ -683,7 +688,10 @@
       const resultLine = el("div", { class: "result", role: "status", hidden: true });
       const card = el(
         "article",
-        { class: "panel", dataset: { extreme: spec.extreme ? "true" : "false" } },
+        {
+          class: "panel" + (spec.cardClass ? " " + spec.cardClass : ""),
+          dataset: { extreme: spec.extreme ? "true" : "false" },
+        },
         [head, body]
       );
 
@@ -807,9 +815,24 @@
       return;
     }
 
-    // Bridge present. If it is the mock (plain browser fixtures), say so plainly.
-    const dryrun = probe.data && (probe.data.dryrun === true || probe.data.DRYRUN === 1);
-    if (isMock || dryrun || !hasReal) {
+    // Bridge present. Decide native vs mock/preview from the strongest signal
+    // available, in priority order, so a real device with a non-ksu bridge is
+    // never mislabeled "preview":
+    //   1. explicit dryrun flag in the probe payload (WS1's mock sets this)
+    //   2. a known mock global installed by mock-ksu.js
+    //   3. otherwise: a successful probe means a real engine answered → native
+    const dryrunFlag =
+      probe.data &&
+      (probe.data.dryrun === true ||
+        probe.data.DRYRUN === 1 ||
+        probe.data.DRYRUN === "1" ||
+        probe.data.mock === true);
+    const dryrunExplicitlyOff =
+      probe.data && (probe.data.dryrun === false || probe.data.DRYRUN === 0);
+
+    const isPreview = dryrunFlag || (isMock && !dryrunExplicitlyOff);
+
+    if (isPreview) {
       state.bridge = "mock";
       banner.className = "banner banner--info";
       banner.hidden = false;
@@ -819,7 +842,7 @@
     } else {
       state.bridge = "native";
       banner.hidden = true;
-      foot.textContent = "bridge: native · live";
+      foot.textContent = hasReal ? "bridge: native · live" : "bridge: engine · live";
     }
   }
 

@@ -234,22 +234,28 @@ print_liability() {
 
 # --- main -----------------------------------------------------------------
 
-MODROOT=${MODPATH:-.}
+main() {
+    _modroot=${MODPATH:-.}
 
-say " "
-say "  VoltClamp — battery saver (root)"
-say "  Running compatibility + safety checks..."
-say " "
+    say " "
+    say "  VoltClamp — battery saver (root)"
+    say "  Running compatibility + safety checks..."
+    say " "
 
-check_api
-check_arch
-check_kernel
+    check_api
+    check_arch
+    check_kernel
 
-say " "
-say "  Applying + verifying file permissions (CSO C4)..."
-set_perms "$MODROOT"
-verify_perms "$MODROOT"
+    say " "
+    say "  Applying + verifying file permissions (CSO C4)..."
+    set_perms "$_modroot"
+    verify_perms "$_modroot"
 
-print_liability
+    print_liability
 
-say "  Install checks passed. Reboot to activate."
+    say "  Install checks passed. Reboot to activate."
+}
+
+# VOLTCLAMP_SELFTEST=1 sources this file for unit-testing the helpers without
+# running the installer flow.
+[ "${VOLTCLAMP_SELFTEST:-0}" = "1" ] || main

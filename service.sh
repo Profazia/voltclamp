@@ -1,22 +1,20 @@
 #!/system/bin/sh
 # voltclamp — service.sh (WS5)
-# LATE boot stage (late_start / post-boot). Orchestrates the safe re-application of the
-# user's active profile and, when enabled, starts the scheduler daemon.
+# LATE boot stage (late_start / post-boot). Re-applies the active profile safely and, when
+# enabled, starts the scheduler daemon. NO jq / NO awk — uses common.sh POSIX helpers.
 #
 # Ordering & safety (CONTRACT §8, CSO C2/C3):
-#   1. Resolve MODDIR, wait for sys.boot_completed — risky writes happen ONLY after the
-#      framework is up (applying cpufreq/devfreq/framework tweaks early races drivers).
+#   1. Resolve MODDIR, wait for sys.boot_completed — risky writes ONLY after the framework
+#      is up (early cpufreq/framework writes race drivers).
 #   2. Honor the escape file / module-disable (safe mode) — neuter ALL writes if present.
-#   3. Validate settings.json (WS1 validate_settings_file) before trusting any persisted value.
+#   3. Validate settings.json (WS1 validate_settings_file) before trusting any value.
 #   4. Clean-boot handshake: a setting is "confirmed" only after ONE clean boot. Before an
-#      EXTREME profile is auto-applied we ARM overrides.pendingCommit; we CLEAR it only after
-#      a successful apply + settle. If a pendingCommit is still present at the START of this
-#      boot, the previous boot never committed (suspected instability) → DISARM extreme and
-#      apply safe writes only. This is the self-triggering-bootloop guard.
-#   5. Apply the active profile through engine/apply.sh (which re-validates every value via
-#      dispatch — the keystone control).
-#   6. Start the scheduler ONLY if schedule.enabled (the designated cut feature; off by
-#      default ships a clean, dead-code-free path).
+#      EXTREME profile auto-applies we ARM overrides.pendingCommit; we CLEAR it only after a
+#      successful apply + settle. If pendingCommit is STILL present at the START of this boot,
+#      the previous boot never committed (suspected instability) → DISARM extreme and apply
+#      safe writes only. This is the self-triggering-bootloop guard.
+#   5. Apply the active profile via engine/apply.sh (re-validates every value via dispatch).
+#   6. Start the scheduler ONLY if schedule.enabled (designated cut feature; off by default).
 set -u
 
 # --- resolve MODDIR (Magisk usually exports it; fall back to our own path) -------------
@@ -28,12 +26,13 @@ if [ -z "${MODDIR:-}" ]; then
 fi
 export MODDIR
 
-# TEST_MODE (WS6 harness): run the handshake/apply logic once, device-free, and NEVER
-# background the scheduler. Also short-circuits the real boot-signal wait.
+# TEST_MODE (WS6 harness): run the handshake/apply logic once, device-free; never background
+# the scheduler; short-circuit the real boot-signal wait.
 TEST_MODE=${VOLTCLAMP_TEST:-0}
 [ "$TEST_MODE" = "1" ] && VOLTCLAMP_SKIP_BOOTWAIT=1
 
 SETTINGS="$MODDIR/config/settings.json"
+COMMON="$MODDIR/engine/lib/common.sh"
 PROFILE_DIR="$MODDIR/config/profiles"
 APPLY="$MODDIR/engine/apply.sh"
 DAEMON="$MODDIR/bin/battery_daemon"
@@ -44,21 +43,13 @@ blog() { printf '%s [%s] service: %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null
 
 blog INFO "service (late_start) stage start"
 
-# --- atomic settings patch (I own settings.json; same tmp+mv 0600 pattern as WS1) ------
-settings_patch() {
-  # all args are passed to jq; the settings file is appended automatically.
-  _tmp="$SETTINGS.tmp.$$"
-  if jq "$@" "$SETTINGS" >"$_tmp" 2>/dev/null; then
-    chmod 0600 "$_tmp" 2>/dev/null || true
-    if mv -f "$_tmp" "$SETTINGS" 2>/dev/null; then
-      return 0
-    fi
-    # mv across mount fallback: truncate-in-place preserves inode/perms
-    if cat "$_tmp" >"$SETTINGS" 2>/dev/null; then rm -f "$_tmp"; return 0; fi
-  fi
-  rm -f "$_tmp" 2>/dev/null || true
-  return 1
-}
+# --- shared helpers (WS1 common.sh) ---------------------------------------------------
+if [ -f "$COMMON" ]; then
+  # shellcheck source=/dev/null
+  . "$COMMON"
+fi
+HAVE_HELPERS=0
+command -v settings_get >/dev/null 2>&1 && HAVE_HELPERS=1
 
 # --- 1. wait for sys.boot_completed ---------------------------------------------------
 BOOT_OK=0
@@ -105,18 +96,24 @@ if [ ! -f "$SETTINGS" ]; then
   blog WARN "settings.json missing — nothing to apply"
   exit 0
 fi
+if [ "$HAVE_HELPERS" != "1" ]; then
+  blog ERROR "common.sh helpers unavailable — cannot read settings; aborting safely"
+  exit 0
+fi
 
 # --- 4. clean-boot handshake ----------------------------------------------------------
 DISARMED=0
-PENDING=$(jq -r '.overrides.pendingCommit // empty' "$SETTINGS" 2>/dev/null)
+OVERRIDES=$(settings_get_raw overrides 2>/dev/null)
+PENDING=$(json_field_raw "$OVERRIDES" pendingCommit 2>/dev/null)
 if [ -n "$PENDING" ]; then
   blog WARN "stale overrides.pendingCommit found — previous boot never committed; DISARMING extreme and applying safe writes only"
-  settings_patch 'del(.overrides.pendingCommit) | .extremeConfirmed = false' || blog WARN "could not clear pendingCommit"
+  settings_put extremeConfirmed false 2>>"$LOG" || blog WARN "could not clear extremeConfirmed"
+  settings_put overrides '{}' 2>>"$LOG" || blog WARN "could not clear pendingCommit"
   DISARMED=1
 fi
 
-ACTIVE=$(jq -r '.activeProfile // "balanced"' "$SETTINGS" 2>/dev/null)
-[ -n "$ACTIVE" ] && [ "$ACTIVE" != "null" ] || ACTIVE="balanced"
+ACTIVE=$(settings_get activeProfile 2>/dev/null)
+{ [ -n "$ACTIVE" ] && [ "$ACTIVE" != "null" ]; } || ACTIVE="balanced"
 case "$ACTIVE" in *[!a-zA-Z0-9_]*|'') blog WARN "invalid activeProfile; falling back to balanced"; ACTIVE="balanced" ;; esac
 
 PROFILE_FILE="$PROFILE_DIR/$ACTIVE.json"
@@ -125,9 +122,13 @@ if [ ! -f "$PROFILE_FILE" ]; then
   ACTIVE="balanced"; PROFILE_FILE="$PROFILE_DIR/balanced.json"
 fi
 
-EXTREME_CONFIRMED=$(jq -r '.extremeConfirmed // false' "$SETTINGS" 2>/dev/null)
+EXTREME_CONFIRMED=$(settings_get extremeConfirmed 2>/dev/null)
 PROFILE_EXTREME=false
-[ -f "$PROFILE_FILE" ] && PROFILE_EXTREME=$(jq -r '.extreme // false' "$PROFILE_FILE" 2>/dev/null)
+if [ -f "$PROFILE_FILE" ]; then
+  _praw=$(tr -d '\n' <"$PROFILE_FILE" 2>/dev/null)
+  PROFILE_EXTREME=$(json_field "$_praw" extreme 2>/dev/null)
+  [ -n "$PROFILE_EXTREME" ] || PROFILE_EXTREME=false
+fi
 
 # --- 5. apply -------------------------------------------------------------------------
 if [ "$BOOT_OK" != "1" ]; then
@@ -139,15 +140,15 @@ else
     # ARM before the risky apply; CLEAR only after success + settle = one clean boot committed.
     TS=$(date +%s 2>/dev/null || echo 0)
     case "$TS" in ''|*[!0-9]*) TS=0 ;; esac
-    # shellcheck disable=SC2016  # $p/$t are jq variables bound by --arg/--argjson, not shell
-    if settings_patch --arg p "$ACTIVE" --argjson t "$TS" '.overrides.pendingCommit = {profile:$p, ts:$t}'; then
+    _pc=$(printf '{"pendingCommit":{"profile":%s,"ts":%s}}' "$(json_str "$ACTIVE")" "$TS")
+    if settings_put overrides "$_pc" 2>>"$LOG"; then
       blog INFO "armed pendingCommit for extreme profile '$ACTIVE'"
     else
       blog WARN "could not arm pendingCommit; proceeding cautiously"
     fi
     if sh "$APPLY" --profile "$ACTIVE" >/dev/null 2>>"$LOG"; then
       sleep "${VOLTCLAMP_COMMIT_DELAY:-8}"
-      if settings_patch 'del(.overrides.pendingCommit)'; then
+      if settings_put overrides '{}' 2>>"$LOG"; then
         blog INFO "clean boot committed for extreme profile '$ACTIVE'"
       else
         blog WARN "could not clear pendingCommit after commit"
@@ -191,7 +192,8 @@ start_scheduler() {
 }
 
 if [ "$BOOT_OK" = "1" ]; then
-  SCHED_ENABLED=$(jq -r '.schedule.enabled // false' "$SETTINGS" 2>/dev/null)
+  _sched=$(settings_get_raw schedule 2>/dev/null)
+  SCHED_ENABLED=$(json_field "$_sched" enabled 2>/dev/null)
   if [ "$TEST_MODE" = "1" ]; then
     blog INFO "TEST_MODE — scheduler not started (harness run)"
   elif [ "$SCHED_ENABLED" = "true" ]; then
