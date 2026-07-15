@@ -1,0 +1,142 @@
+#!/system/bin/sh
+# voltclamp — bin/battery_daemon (WS5)
+# Self-managed scheduler loop. NOT crond. Watches config/settings.json:schedule.rules[]
+# against the wall clock and applies the matching profile via engine/apply.sh --profile.
+#
+# Design (Researcher-confirmed, ACC-style loop daemon):
+#   * raise our OOM priority so the low-memory killer / MIUI PowerKeeper spares us;
+#   * renice to foreground so scheduling ticks stay punctual;
+#   * every tick: re-read settings (picks up live edits), pick the profile that should be
+#     active NOW, and apply it ONLY when it differs from what we last applied (idempotent —
+#     apply.sh is itself idempotent, but we skip the exec to stay cheap and quiet).
+#
+# This process is wrapped by service.sh in a heartbeat/self-restart supervisor so a kill
+# by the ROM's power manager is recovered automatically. The daemon itself just loops;
+# it never daemonizes or forks — the supervisor owns lifetime.
+#
+# Cut-line: the whole scheduler is gated behind schedule.enabled in settings.json. When
+# that flag is false, service.sh never starts this process — there is no dead code path.
+set -eu
+
+# --- resolve module dir from our own location: $MODDIR/bin/battery_daemon -------------
+DAEMON_PATH=$0
+case "$DAEMON_PATH" in
+  */*) BIN_DIR=$(cd "${DAEMON_PATH%/*}" && pwd) ;;
+  *)   BIN_DIR=$(pwd) ;;
+esac
+MODDIR=$(cd "$BIN_DIR/.." && pwd)
+export MODDIR
+
+SETTINGS="$MODDIR/config/settings.json"
+APPLY="$MODDIR/engine/apply.sh"
+LOG_DIR="$MODDIR/log"
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+DLOG="$LOG_DIR/scheduler.log"
+
+# Tick interval (seconds). Kept modest so schedule edges land within a minute.
+TICK=${VOLTCLAMP_TICK:-60}
+
+dlog() {
+  # $1 level, $2 msg
+  printf '%s [%s] scheduler: %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '?')" "$1" "$2" >> "$DLOG" 2>/dev/null || true
+}
+
+# --- raise priority so the daemon survives aggressive memory management ----------------
+# Best-effort: never fail the loop if the kernel refuses (some ROMs restrict these).
+echo -1000 > "/proc/$$/oom_score_adj" 2>/dev/null || dlog WARN "could not set oom_score_adj"
+renice -n -20 -p "$$" >/dev/null 2>&1 || renice -20 -p "$$" >/dev/null 2>&1 || dlog WARN "could not renice"
+
+# --- HH:MM -> minutes-since-midnight (POSIX-safe, no octal traps) ----------------------
+to_min() {
+  _t=$1
+  case "$_t" in
+    [0-2][0-9]:[0-5][0-9]) : ;;
+    [0-9]:[0-5][0-9])      : ;;
+    *) echo -1; return 0 ;;
+  esac
+  _h=${_t%%:*}
+  _m=${_t##*:}
+  _h=${_h#0}; [ -z "$_h" ] && _h=0
+  _m=${_m#0}; [ -z "$_m" ] && _m=0
+  if [ "$_h" -gt 23 ] || [ "$_m" -gt 59 ]; then echo -1; return 0; fi
+  echo $(( _h * 60 + _m ))
+}
+
+# --- decide which profile should be active at the given day/minute ---------------------
+# Reads rules from settings via jq. Emits the winning profile id on stdout, or empty if
+# no rule matches (caller then falls back to the baseline activeProfile).
+pick_profile() {
+  _now_min=$1
+  _dow=$2   # 0=Sunday .. 6=Saturday
+
+  [ -f "$SETTINGS" ] || { echo ""; return 0; }
+
+  # Pull each rule as a compact tab-separated line: profile<TAB>start<TAB>end<TAB>days
+  # (days is a comma list, or "*" when omitted). Malformed settings -> no rules.
+  _rules=$(jq -r '
+    (.schedule.rules // [])[]
+    | [ (.profile // ""),
+        (.start // ""),
+        (.end // ""),
+        ((.days // [0,1,2,3,4,5,6]) | map(tostring) | join(",")) ]
+    | @tsv
+  ' "$SETTINGS" 2>/dev/null) || { echo ""; return 0; }
+
+  [ -n "$_rules" ] || { echo ""; return 0; }
+
+  # Evaluate rules top-to-bottom; first match wins.
+  printf '%s\n' "$_rules" | while IFS='	' read -r _prof _start _end _days; do
+    [ -n "$_prof" ] || continue
+    # day filter
+    case ",$_days," in
+      *",$_dow,"*) : ;;
+      *) continue ;;
+    esac
+    _s=$(to_min "$_start"); _e=$(to_min "$_end")
+    [ "$_s" -ge 0 ] 2>/dev/null || continue
+    [ "$_e" -ge 0 ] 2>/dev/null || continue
+    if [ "$_s" -le "$_e" ]; then
+      # same-day window [start, end)
+      if [ "$_now_min" -ge "$_s" ] && [ "$_now_min" -lt "$_e" ]; then
+        echo "$_prof"; return 0
+      fi
+    else
+      # overnight window: [start, 24h) U [0, end)
+      if [ "$_now_min" -ge "$_s" ] || [ "$_now_min" -lt "$_e" ]; then
+        echo "$_prof"; return 0
+      fi
+    fi
+  done
+}
+
+dlog INFO "daemon start (pid $$, tick ${TICK}s)"
+
+LAST_APPLIED=""
+
+while true; do
+  # Baseline the user picked, applied whenever no schedule window is active.
+  BASELINE=$(jq -r '.activeProfile // "balanced"' "$SETTINGS" 2>/dev/null) || BASELINE="balanced"
+  [ -n "$BASELINE" ] && [ "$BASELINE" != "null" ] || BASELINE="balanced"
+
+  NOW_MIN=$(( $(date +%H 2>/dev/null | sed 's/^0//; s/^$/0/') * 60 + $(date +%M 2>/dev/null | sed 's/^0//; s/^$/0/') ))
+  DOW=$(date +%w 2>/dev/null); [ -n "$DOW" ] || DOW=0
+
+  TARGET=$(pick_profile "$NOW_MIN" "$DOW")
+  [ -n "$TARGET" ] || TARGET="$BASELINE"
+
+  if [ "$TARGET" != "$LAST_APPLIED" ]; then
+    if [ -f "$MODDIR/config/profiles/$TARGET.json" ]; then
+      dlog INFO "window -> applying profile '$TARGET'"
+      if sh "$APPLY" --profile "$TARGET" >/dev/null 2>>"$DLOG"; then
+        LAST_APPLIED="$TARGET"
+      else
+        dlog WARN "apply of '$TARGET' returned non-zero; will retry next tick"
+      fi
+    else
+      dlog WARN "scheduled profile '$TARGET' has no profile file; skipping"
+      LAST_APPLIED="$TARGET"
+    fi
+  fi
+
+  sleep "$TICK"
+done
