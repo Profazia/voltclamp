@@ -3,33 +3,43 @@
 # PROFILE domain handlers. Sourced by engine/dispatch.sh (WS1), which has already sourced
 # common.sh and decoded the args, then calls one of the act_profile_* functions below.
 #
+# NO jq / NO awk (this runs in the toybox WebUI exec context). All JSON is read with
+# common.sh helpers (json_field / json_field_raw / json_array_items / settings_get*),
+# built with printf + json_str, and persisted via settings_put / an atomic file writer.
+#
 # CONTRACT §4 handler rules honored:
-#   (1) read args via common.sh `arg <key>` (scalars) / _arg_json (nested);
-#   (2) validate EVERY value with common.sh validators (validate_bool/…) or explicit checks
-#       BEFORE any effect — a bad value is rejected (code 42/60), never persisted/applied;
-#   (3) all persistence is atomic (tmp + chmod 0600 + mv) — I own config/settings.json and
-#       config/profiles/*.json;
-#   (4) NO eval, NO `sh -c "$var"`, NO unvalidated var interpolated into a path or command —
-#       ids are shape-checked, JSON is built with jq -n so values are escaped;
+#   (1) read args via common.sh `arg <key>` (scalars) and `arg <key>` raw for containers;
+#   (2) validate EVERY value BEFORE any effect — a bad value is rejected (code 42/60),
+#       never persisted/applied;
+#   (3) all persistence is atomic (settings_put for settings.json; tmp+chmod0600+mv for
+#       profile files) — I own config/settings.json and config/profiles/*.json;
+#   (4) NO eval, NO `sh -c "$var"`, NO unvalidated var interpolated into a path/command —
+#       ids are shape-checked, string values escaped with json_str;
 #   (5) every path returns via reply (§2 envelope).
 #
-# These handlers NEVER re-implement a domain action: profile.apply delegates to
-# engine/apply.sh, which routes each action through dispatch (DRY + the C2 keystone).
+# profile.apply NEVER re-implements a domain action: it delegates to engine/apply.sh, which
+# routes each action through dispatch (DRY + the C2 keystone).
 
-# ---------------------------------------------------------------------------------------
-# reply wrappers — centralized so the null/error convention lives in ONE place.
-#   reply <ok> <code> <data-json> <error-str>  (common.sh, WS1): data-json embedded verbatim;
-#   error position takes the literal word `null` for success and a bare string otherwise
-#   (common.sh JSON-quotes it).
-# ---------------------------------------------------------------------------------------
+# Defensive: dispatch sources common.sh before us, but allow standalone sourcing too.
+if ! command -v json_field >/dev/null 2>&1; then
+  if [ -n "${MODDIR:-}" ] && [ -f "$MODDIR/engine/lib/common.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$MODDIR/engine/lib/common.sh"
+  fi
+fi
+
+# --- reply wrappers (centralized null/error convention; common.sh treats "" and null alike)
 _reply_ok()  { reply true 0 "$1" null; }
 _reply_err() { reply false "$1" '{}' "$2"; }
 
-_pf_settings()    { printf '%s' "$MODDIR/config/settings.json"; }
 _pf_profile_dir() { printf '%s' "$MODDIR/config/profiles"; }
 
-# Frozen ACTION_ID whitelist (CONTRACT §4) — used to validate persisted/saved action ids.
-# Mirrors apply.sh; both are mine and this is a frozen contract constant.
+_pf_dryrun() {
+  if command -v dryrun >/dev/null 2>&1; then dryrun; return $?; fi
+  [ "${DRYRUN:-0}" = "1" ]
+}
+
+# Frozen ACTION_ID whitelist (CONTRACT §4) — validate persisted/saved action ids.
 _PF_ACTION_WHITELIST="\
 cpu.get_governors cpu.set_governor cpu.get_freqs cpu.set_max_freq cpu.set_min_freq cpu.get_cores cpu.set_core cpu.status \
 gpu.status gpu.set_max_freq gpu.set_min_freq gpu.set_governor \
@@ -50,23 +60,7 @@ _pf_action_ok() {
   esac
 }
 
-# Read a NESTED arg (array/object) as raw compact JSON. Robust across common.sh variants:
-# prefers WS1's arg_json <key>; else falls back to a raw-args variable; else the b64 blob.
-_arg_json() {
-  if command -v arg_json >/dev/null 2>&1; then
-    arg_json "$1" 2>/dev/null; return 0
-  fi
-  _raw=""
-  if   [ -n "${ARGS_JSON:-}" ];  then _raw=$ARGS_JSON
-  elif [ -n "${_ARGS_JSON:-}" ]; then _raw=$_ARGS_JSON
-  elif [ -n "${ARGS_B64:-}" ];   then _raw=$(printf '%s' "$ARGS_B64" | base64 -d 2>/dev/null)
-  elif [ -n "${_ARGS_B64:-}" ];  then _raw=$(printf '%s' "$_ARGS_B64" | base64 -d 2>/dev/null)
-  fi
-  [ -n "$_raw" ] || { printf ''; return 0; }
-  printf '%s' "$_raw" | jq -c --arg k "$1" '(.[$k]) // empty' 2>/dev/null
-}
-
-# HH:MM (00:00..23:59) validator.
+# HH:MM (00:00..23:59) validator (pure parameter expansion; no jq/awk).
 _pf_is_hhmm() {
   case "$1" in
     [0-2][0-9]:[0-5][0-9]) : ;;
@@ -76,14 +70,16 @@ _pf_is_hhmm() {
   [ "$_hh" -le 23 ]
 }
 
-# Atomic write of a jq-transformed settings.json (tmp + chmod 0600 + mv, mount fallback).
-_pf_write_settings() {
-  # args: jq program + jq flags; settings path appended. stdin: none.
-  _s=$(_pf_settings); _tmp="$_s.tmp.$$"
-  if jq "$@" "$_s" >"$_tmp" 2>/dev/null; then
+# Normalize a JSON/loose bool to the literal true/false.
+_pf_bool() { case "$1" in 1|true|TRUE|True) printf 'true' ;; *) printf 'false' ;; esac; }
+
+# Atomic profile-file write (tmp + chmod 0600 + mv, mount fallback). $1=path $2=content.
+_pf_write_file() {
+  _tmp="$1.tmp.$$"
+  if printf '%s\n' "$2" >"$_tmp" 2>/dev/null; then
     chmod 0600 "$_tmp" 2>/dev/null || true
-    if mv -f "$_tmp" "$_s" 2>/dev/null; then return 0; fi
-    if cat "$_tmp" >"$_s" 2>/dev/null; then rm -f "$_tmp"; return 0; fi
+    if mv -f "$_tmp" "$1" 2>/dev/null; then return 0; fi
+    if cat "$_tmp" >"$1" 2>/dev/null; then rm -f "$_tmp"; return 0; fi
   fi
   rm -f "$_tmp" 2>/dev/null || true
   return 1
@@ -98,11 +94,17 @@ act_profile_list() {
   if [ -d "$_dir" ]; then
     for _f in "$_dir"/*.json; do
       [ -f "$_f" ] || continue
-      _it=$(jq -c '{id:(.id // (input_filename|split("/")|last|rtrimstr(".json"))),
-                    label:(.label // .id // "?"),
-                    extreme:(.extreme // false),
-                    actions:((.actions // []) | length)}' "$_f" 2>/dev/null) || continue
-      [ -n "$_it" ] || continue
+      _raw=$(tr -d '\n' <"$_f" 2>/dev/null)
+      [ -n "$_raw" ] || continue
+      _id=$(json_field "$_raw" id)
+      if [ -z "$_id" ]; then _base=${_f##*/}; _id=${_base%.json}; fi
+      _label=$(json_field "$_raw" label); [ -n "$_label" ] || _label=$_id
+      _ext=$(_pf_bool "$(json_field "$_raw" extreme)")
+      _actraw=$(json_field_raw "$_raw" actions)
+      _cnt=$(json_array_items "$_actraw" 2>/dev/null | grep -c '.')
+      case "$_cnt" in ''|*[!0-9]*) _cnt=0 ;; esac
+      _it=$(printf '{"id":%s,"label":%s,"extreme":%s,"actions":%s}' \
+        "$(json_str "$_id")" "$(json_str "$_label")" "$_ext" "$_cnt")
       _items="$_items${_items:+,}$_it"
     done
   fi
@@ -113,16 +115,19 @@ act_profile_list() {
 # profile.get_active  — args: none
 # =======================================================================================
 act_profile_get_active() {
-  _s=$(_pf_settings)
-  _active=$(jq -r '.activeProfile // "balanced"' "$_s" 2>/dev/null)
+  _active=$(settings_get activeProfile)
   { [ -n "$_active" ] && [ "$_active" != "null" ]; } || _active="balanced"
-  _label=$(jq -r '.label // .id // empty' "$(_pf_profile_dir)/$_active.json" 2>/dev/null)
-  [ -n "$_label" ] || _label="$_active"
-  _reply_ok "$(jq -nc --arg a "$_active" --arg l "$_label" '{activeProfile:$a,label:$l}')"
+  _label=$_active
+  _pf="$(_pf_profile_dir)/$_active.json"
+  if [ -f "$_pf" ]; then
+    _raw=$(tr -d '\n' <"$_pf" 2>/dev/null)
+    _l=$(json_field "$_raw" label); [ -n "$_l" ] && _label=$_l
+  fi
+  _reply_ok "$(printf '{"activeProfile":%s,"label":%s}' "$(json_str "$_active")" "$(json_str "$_label")")"
 }
 
 # =======================================================================================
-# profile.apply  — args: id (required), confirm (required =1 for extreme profiles)
+# profile.apply  — args: id (required), confirm (=1 required for extreme profiles)
 # Persists activeProfile (unless dry-run), then delegates to apply.sh (DRY / keystone).
 # =======================================================================================
 act_profile_apply() {
@@ -132,20 +137,21 @@ act_profile_apply() {
   esac
   _pf="$(_pf_profile_dir)/$_id.json"
   [ -f "$_pf" ] || { _reply_err 44 "profile not found"; return 0; }
-  if ! jq -e . "$_pf" >/dev/null 2>&1; then _reply_err 42 "profile file corrupt"; return 0; fi
+  _raw=$(tr -d '\n' <"$_pf" 2>/dev/null)
+  [ -n "$_raw" ] || { _reply_err 42 "profile file corrupt"; return 0; }
 
-  _extreme=$(jq -r '.extreme // false' "$_pf" 2>/dev/null)
+  _extreme=$(_pf_bool "$(json_field "$_raw" extreme)")
   if [ "$_extreme" = "true" ]; then
     _confirm=$(arg confirm 0)
-    _ec=$(jq -r '.extremeConfirmed // false' "$(_pf_settings)" 2>/dev/null)
+    _ec=$(settings_get extremeConfirmed)
     if [ "$_confirm" != "1" ] || [ "$_ec" != "true" ]; then
       _reply_err 60 "extreme profile requires per-call confirm:1 and extremeConfirmed"; return 0
     fi
   fi
 
   # Persist the chosen profile as active (skip persistence in dry-run preview).
-  if ! dryrun; then
-    if ! _pf_write_settings --arg a "$_id" '.activeProfile = $a'; then
+  if ! _pf_dryrun; then
+    if ! settings_put activeProfile "$(json_str "$_id")"; then
       _reply_err 45 "could not persist active profile"; return 0
     fi
   fi
@@ -153,7 +159,10 @@ act_profile_apply() {
   # Delegate the actual writes. apply.sh routes each action through dispatch, which
   # re-validates every value (keystone) and honors DRYRUN. Capture its summary line.
   _summary=$(DRYRUN="${DRYRUN:-}" sh "$MODDIR/engine/apply.sh" --profile "$_id" 2>/dev/null)
-  if ! printf '%s' "$_summary" | jq -e . >/dev/null 2>&1; then _summary='{}'; fi
+  case "$_summary" in
+    '{'*'}') : ;;
+    *) _summary='{}' ;;
+  esac
   _reply_ok "$_summary"
 }
 
@@ -171,53 +180,49 @@ act_profile_save() {
   _label=$(arg label "$_id")
   _label=$(printf '%s' "$_label" | cut -c1-48)
 
-  _extreme=$(arg extreme 0)
-  validate_bool "$_extreme"    # rejects (code 42) if not a bool
-  case "$_extreme" in 1|true) _exj=true ;; *) _exj=false ;; esac
+  _extreme_in=$(arg extreme 0)
+  validate_bool "$_extreme_in"      # rejects (code 42) if not a bool
+  _exj=$(_pf_bool "$_extreme_in")
 
-  _actions=$(_arg_json actions)
+  _actions=$(arg actions)
   [ -n "$_actions" ] || _actions='[]'
-  if ! printf '%s' "$_actions" | jq -e 'type=="array"' >/dev/null 2>&1; then
-    _reply_err 42 "actions must be an array"; return 0
-  fi
-  _n=$(printf '%s' "$_actions" | jq 'length' 2>/dev/null); case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
+  case "$_actions" in '['*']') : ;; *) _reply_err 42 "actions must be a JSON array"; return 0 ;; esac
+
+  # Validate each action structurally (id on whitelist, args is an object). Deep param
+  # validation happens at apply time through dispatch (DRY).
+  _tmp="$MODDIR/log/.saveitems.$$"
+  mkdir -p "$MODDIR/log" 2>/dev/null || true
+  json_array_items "$_actions" >"$_tmp" 2>/dev/null || : >"$_tmp"
+  _n=0
+  _bad=""
+  while IFS= read -r _a; do
+    [ -n "$_a" ] || continue
+    _n=$((_n + 1))
+    _aid=$(json_field "$_a" id)
+    if ! _pf_action_ok "$_aid"; then _bad="action id not on whitelist"; break; fi
+    _aargs=$(json_field_raw "$_a" args)
+    case "$_aargs" in ''|'{'*'}') : ;; *) _bad="action args must be an object"; break ;; esac
+  done <"$_tmp"
+  rm -f "$_tmp" 2>/dev/null || true
+  if [ -n "$_bad" ]; then _reply_err 42 "$_bad"; return 0; fi
   if [ "$_n" -gt 64 ]; then _reply_err 42 "too many actions (max 64)"; return 0; fi
 
-  _i=0
-  while [ "$_i" -lt "$_n" ]; do
-    _a=$(printf '%s' "$_actions" | jq -c ".[$_i]" 2>/dev/null)
-    _aid=$(printf '%s' "$_a" | jq -r '.id // ""' 2>/dev/null)
-    if ! _pf_action_ok "$_aid"; then _reply_err 42 "action id not on whitelist"; return 0; fi
-    if ! printf '%s' "$_a" | jq -e '(.args // {}) | type=="object"' >/dev/null 2>&1; then
-      _reply_err 42 "action args must be an object"; return 0
-    fi
-    _i=$((_i + 1))
-  done
-
   _dir=$(_pf_profile_dir); mkdir -p "$_dir" 2>/dev/null || true
-  _file="$_dir/$_id.json"; _tmp="$_file.tmp.$$"
-  if jq -nc --arg id "$_id" --arg label "$_label" --argjson extreme "$_exj" --argjson actions "$_actions" \
-       '{id:$id,label:$label,extreme:$extreme,actions:$actions}' >"$_tmp" 2>/dev/null; then
-    chmod 0600 "$_tmp" 2>/dev/null || true
-    if ! mv -f "$_tmp" "$_file" 2>/dev/null; then
-      if ! { cat "$_tmp" >"$_file" 2>/dev/null && rm -f "$_tmp"; }; then
-        rm -f "$_tmp" 2>/dev/null; _reply_err 45 "could not write profile"; return 0
-      fi
-    fi
-  else
-    rm -f "$_tmp" 2>/dev/null; _reply_err 45 "could not build profile JSON"; return 0
+  _file="$_dir/$_id.json"
+  _content=$(printf '{"id":%s,"label":%s,"extreme":%s,"actions":%s}' \
+    "$(json_str "$_id")" "$(json_str "$_label")" "$_exj" "$_actions")
+  if ! _pf_write_file "$_file" "$_content"; then
+    _reply_err 45 "could not write profile"; return 0
   fi
-
-  _reply_ok "$(jq -nc --arg id "$_id" '{id:$id,saved:true}')"
+  _reply_ok "$(printf '{"id":%s,"saved":true}' "$(json_str "$_id")")"
 }
 
 # =======================================================================================
 # profile.schedule_get  — args: none
 # =======================================================================================
 act_profile_schedule_get() {
-  _s=$(_pf_settings)
-  _sched=$(jq -c '.schedule // {enabled:false,rules:[]}' "$_s" 2>/dev/null)
-  [ -n "$_sched" ] || _sched='{"enabled":false,"rules":[]}'
+  _sched=$(settings_get_raw schedule)
+  case "$_sched" in '{'*'}') : ;; *) _sched='{"enabled":false,"rules":[]}' ;; esac
   _reply_ok "$_sched"
 }
 
@@ -225,39 +230,48 @@ act_profile_schedule_get() {
 # profile.schedule_set  — args: enabled (bool), rules (array of {profile,start,end,days?})
 # =======================================================================================
 act_profile_schedule_set() {
-  _s=$(_pf_settings)
-
   _enabled=$(arg enabled "")
-  if [ -z "$_enabled" ]; then _enabled=$(jq -r '.schedule.enabled // false' "$_s" 2>/dev/null); fi
-  validate_bool "$_enabled"    # rejects (code 42) if not a bool
-  case "$_enabled" in 1|true) _enj=true ;; *) _enj=false ;; esac
+  if [ -z "$_enabled" ]; then _enabled=$(json_field "$(settings_get_raw schedule)" enabled); fi
+  [ -n "$_enabled" ] || _enabled=false
+  validate_bool "$_enabled"       # rejects (code 42) if not a bool
+  _enj=$(_pf_bool "$_enabled")
 
-  _rules=$(_arg_json rules)
+  _rules=$(arg rules)
   [ -n "$_rules" ] || _rules='[]'
-  if ! printf '%s' "$_rules" | jq -e 'type=="array"' >/dev/null 2>&1; then
-    _reply_err 42 "rules must be an array"; return 0
-  fi
-  _n=$(printf '%s' "$_rules" | jq 'length' 2>/dev/null); case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
+  case "$_rules" in '['*']') : ;; *) _reply_err 42 "rules must be a JSON array"; return 0 ;; esac
+
+  _tmp="$MODDIR/log/.ruleitems.$$"
+  mkdir -p "$MODDIR/log" 2>/dev/null || true
+  json_array_items "$_rules" >"$_tmp" 2>/dev/null || : >"$_tmp"
+  _n=0
+  _bad=""
+  while IFS= read -r _r; do
+    [ -n "$_r" ] || continue
+    _n=$((_n + 1))
+    _rp=$(json_field "$_r" profile)
+    case "$_rp" in *[!a-zA-Z0-9_]*|'') _bad="rule has invalid profile id"; break ;; esac
+    if [ ! -f "$(_pf_profile_dir)/$_rp.json" ]; then _bad="rule references unknown profile"; break; fi
+    _pf_is_hhmm "$(json_field "$_r" start)" || { _bad="rule start must be HH:MM"; break; }
+    _pf_is_hhmm "$(json_field "$_r" end)"   || { _bad="rule end must be HH:MM"; break; }
+    _draw=$(json_field_raw "$_r" days)
+    case "$_draw" in
+      ''|'[]') : ;;
+      *)
+        _dbad=0
+        for _d in $(json_array_items "$_draw" 2>/dev/null); do
+          case "$_d" in [0-6]) : ;; *) _dbad=1; break ;; esac
+        done
+        [ "$_dbad" = "0" ] || { _bad="rule days must be integers 0-6"; break; }
+        ;;
+    esac
+  done <"$_tmp"
+  rm -f "$_tmp" 2>/dev/null || true
+  if [ -n "$_bad" ]; then _reply_err 42 "$_bad"; return 0; fi
   if [ "$_n" -gt 32 ]; then _reply_err 42 "too many rules (max 32)"; return 0; fi
 
-  _i=0
-  while [ "$_i" -lt "$_n" ]; do
-    _r=$(printf '%s' "$_rules" | jq -c ".[$_i]" 2>/dev/null)
-    _rp=$(printf '%s' "$_r" | jq -r '.profile // ""' 2>/dev/null)
-    case "$_rp" in *[!a-zA-Z0-9_]*|'') _reply_err 42 "rule has invalid profile id"; return 0 ;; esac
-    [ -f "$(_pf_profile_dir)/$_rp.json" ] || { _reply_err 42 "rule references unknown profile"; return 0; }
-    _rs=$(printf '%s' "$_r" | jq -r '.start // ""' 2>/dev/null)
-    _re=$(printf '%s' "$_r" | jq -r '.end // ""' 2>/dev/null)
-    _pf_is_hhmm "$_rs" || { _reply_err 42 "rule start must be HH:MM"; return 0; }
-    _pf_is_hhmm "$_re" || { _reply_err 42 "rule end must be HH:MM"; return 0; }
-    if ! printf '%s' "$_r" | jq -e '((.days // [0,1,2,3,4,5,6]) | type=="array" and all(.[]; (type=="number") and . >= 0 and . <= 6))' >/dev/null 2>&1; then
-      _reply_err 42 "rule days must be an array of ints 0-6"; return 0
-    fi
-    _i=$((_i + 1))
-  done
-
-  if ! _pf_write_settings --argjson en "$_enj" --argjson ru "$_rules" '.schedule = {enabled:$en, rules:$ru}'; then
+  _frag=$(printf '{"enabled":%s,"rules":%s}' "$_enj" "$_rules")
+  if ! settings_put schedule "$_frag"; then
     _reply_err 45 "could not persist schedule"; return 0
   fi
-  _reply_ok "$(jq -nc --argjson en "$_enj" --argjson ru "$_rules" '{enabled:$en,rules:$ru}')"
+  _reply_ok "$_frag"
 }

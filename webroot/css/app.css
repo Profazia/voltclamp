@@ -537,17 +537,26 @@ a { color: var(--info); }
 .confirm-toggle:hover { border-color: var(--danger); }
 .confirm-toggle__text { font-size: var(--fs-sm); color: var(--text); }
 .modal__foot {
-  display: flex; justify-content: flex-end; gap: var(--s-3);
+  display: flex; flex-direction: column-reverse; gap: var(--s-3);
   padding: var(--s-4) var(--s-5); border-top: 1px solid var(--border);
   background: var(--surface-2);
+}
+.modal__foot .btn { width: 100%; }
+@media (min-width: 480px) {
+  .modal__foot { flex-direction: row; justify-content: flex-end; }
+  .modal__foot .btn { width: auto; }
 }
 
 /* ---------------------------------------------------------------------------
    Toast (global feedback)
    --------------------------------------------------------------------------- */
 .toasts {
-  position: fixed; right: var(--s-5); bottom: var(--s-5); z-index: calc(var(--z-modal) + 5);
-  display: flex; flex-direction: column; gap: var(--s-2); max-width: min(92vw, 380px);
+  position: fixed; z-index: calc(var(--z-modal) + 5);
+  left: var(--s-4); right: var(--s-4); bottom: var(--s-4);
+  display: flex; flex-direction: column; gap: var(--s-2);
+}
+@media (min-width: 720px) {
+  .toasts { left: auto; right: var(--s-5); bottom: var(--s-5); max-width: 380px; }
 }
 .toast {
   display: flex; align-items: flex-start; gap: var(--s-3);
@@ -590,24 +599,32 @@ a { color: var(--info); }
 .banner code { font-family: var(--font-mono); }
 
 /* ---------------------------------------------------------------------------
-   Responsive
+   Responsive — MOBILE-FIRST. Base styles above target 360–430px phones (the
+   primary target: the WebUI renders inside the on-device root manager). These
+   min-width steps progressively widen the content column and add grid columns
+   so desktop stays usable as a secondary target.
    --------------------------------------------------------------------------- */
-@media (max-width: 900px) {
-  .grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-}
-@media (max-width: 640px) {
-  .app { padding: 0 var(--s-4) var(--s-7); }
-  .topbar__inner { padding: var(--s-3) var(--s-4); gap: var(--s-3); }
-  .topbar__spacer { display: none; }
-  .profiles { width: 100%; justify-content: space-between; }
-  .segmented { flex: 1; }
-  .segmented__btn { flex: 1; justify-content: center; padding: 8px var(--s-2); }
-  .grid { grid-template-columns: 1fr; gap: var(--s-4); margin-top: var(--s-5); }
-  .toasts { left: var(--s-4); right: var(--s-4); bottom: var(--s-4); max-width: none; }
-  .modal__foot { flex-direction: column-reverse; }
-  .modal__foot .btn { width: 100%; }
-}
-@media (max-width: 400px) {
+
+/* very narrow phones */
+@media (max-width: 360px) {
+  .segmented__btn { font-size: var(--fs-xs); padding: 8px var(--s-2); gap: 4px; }
   .brand__sub { display: none; }
-  .segmented__btn { font-size: var(--fs-xs); }
+}
+
+/* small tablets / large phones landscape — two columns, wider column cap */
+@media (min-width: 720px) {
+  :root { --maxw: 900px; }
+  .app { padding: 0 var(--s-5) var(--s-8); }
+  .topbar__inner { padding: var(--s-4) var(--s-5); gap: var(--s-5); }
+  .topbar__spacer { display: block; flex: 1 1 auto; }
+  .profiles { width: auto; }
+  .segmented { flex: 0 0 auto; }
+  .segmented__btn { flex: 0 0 auto; padding: 8px var(--s-4); }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); margin-top: var(--s-6); }
+}
+
+/* desktop control-panel — three columns */
+@media (min-width: 1100px) {
+  :root { --maxw: 1280px; }
+  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
