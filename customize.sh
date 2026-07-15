@@ -135,11 +135,21 @@ owner_is_root() {
     [ "$_uid" = "0" ]
 }
 
+running_as_root() {
+    [ "$(id -u 2>/dev/null)" = "0" ]
+}
+
 set_perms() {
     _root=$1
 
-    # Ownership: everything root:root.
-    chown -R 0:0 "$_root" 2>/dev/null || die "Could not set root:root ownership on module files."
+    # Ownership: everything root:root. The installer always runs as uid 0, so a
+    # failure there is fatal; off-device self-tests (non-root) only warn.
+    if ! chown -R 0:0 "$_root" 2>/dev/null; then
+        if running_as_root; then
+            die "Could not set root:root ownership on module files."
+        fi
+        say "  ~ Not running as root; skipped chown (ownership verified only on-device)."
+    fi
 
     # Directories traversable (0755), all scripts executable (0755).
     find "$_root" -type d -exec chmod 0755 {} + 2>/dev/null
@@ -178,7 +188,7 @@ verify_perms() {
             say "  ! world-writable file: ${_f#"$_root"/}"
             _bad=1
         fi
-        if ! owner_is_root "$_f"; then
+        if running_as_root && ! owner_is_root "$_f"; then
             say "  ! non-root-owned file: ${_f#"$_root"/}"
             _bad=1
         fi

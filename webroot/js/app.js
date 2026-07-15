@@ -625,10 +625,12 @@
           typeof spec.control.confirm === "function"
             ? spec.control.confirm(value)
             : spec.control.confirm;
-        const ok = await confirmDialog(label);
-        if (!ok) {
-          panelInst.refresh();
-          return;
+        if (label) {
+          const ok = await confirmDialog(label);
+          if (!ok) {
+            panelInst.refresh();
+            return;
+          }
         }
       }
 
