@@ -1,8 +1,8 @@
 #!/system/bin/sh
 # shellcheck shell=sh
 #
-# shellcheck.sh — HARD GATE (CONTRACT §10.1).
-# Runs `shellcheck` over EVERY .sh file in the repo (engine, boot, install,
+# Lint gate — HARD GATE (CONTRACT §10.1).
+# Runs the shellcheck linter over EVERY .sh file in the repo (engine, boot, install,
 # test). Exits NON-ZERO on any finding. This is a verification gate: it must
 # fail loudly so a lint error can never ship.
 #
