@@ -55,6 +55,13 @@ snap_ensure_dir() {
 
 # --- internal helpers -----------------------------------------------------
 
+# Physical path of a canonical node. Keys/metadata use the CANONICAL path
+# (SYSFS_ROOT-independent, so a snapshot survives a root change); only the
+# actual open/read/write prepends $SYSFS_ROOT — matching common.sh::write_node.
+snap_real_path() {
+    printf '%s%s' "${SYSFS_ROOT:-}" "$1"
+}
+
 # Deterministic, filesystem-safe key for an (action,node) pair.
 # Action is sanitised for readability; a CRC of the node disambiguates so two
 # distinct nodes never collide to the same key.
@@ -85,9 +92,10 @@ snapshot() {
         snap_log ERROR "snapshot needs <action> <node>"
         return 1
     fi
+    _real=$(snap_real_path "$_node")
     # Nothing to capture if the node does not exist / is unreadable — a later
     # write to it would also fail, so this is not a snapshot failure.
-    if [ ! -e "$_node" ] || [ ! -r "$_node" ]; then
+    if [ ! -e "$_real" ] || [ ! -r "$_real" ]; then
         snap_log WARN "node absent/unreadable, nothing to snapshot: (redacted)"
         return 0
     fi
@@ -106,7 +114,7 @@ snapshot() {
         return 0
     fi
 
-    if ! cat "$_node" > "$_val" 2>/dev/null; then
+    if ! cat "$_real" > "$_val" 2>/dev/null; then
         rm -f "$_val" 2>/dev/null
         snap_log ERROR "failed reading node value for snapshot"
         return 1
@@ -147,12 +155,13 @@ snap_restore_one() {
         snap_log ERROR "corrupt snapshot, cannot restore"
         return 1
     fi
-    if [ ! -w "$_node" ] && [ ! -w "$(dirname "$_node")" ]; then
+    _real=$(snap_real_path "$_node")
+    if [ ! -w "$_real" ] && [ ! -w "$(dirname "$_real")" ]; then
         # Node vanished (e.g. offlined cluster) — cannot restore. Report.
         snap_log ERROR "target node not writable, restore skipped"
         return 1
     fi
-    if ! cat "$_val" > "$_node" 2>/dev/null; then
+    if ! cat "$_val" > "$_real" 2>/dev/null; then
         snap_log ERROR "restore write failed"
         return 1
     fi
