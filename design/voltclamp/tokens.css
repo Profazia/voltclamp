@@ -1,0 +1,120 @@
+/* ============================================================================
+   VOLTCLAMP — WebUI Design Tokens
+   Dark, techy control panel rendered inside KernelSU / MMRL manager WebView.
+   Target: mobile viewport (360–430px), dark background, high-signal accents.
+   Hand this file to the CTO as the theme contract.
+   ----------------------------------------------------------------------------
+   Vibe: "instrument cluster for your phone's power rails." Near-black carbon
+   base, an electric charged-lime primary (battery/charge = go), amber for
+   aggressive/overclock states, red for thermal danger. Monospace for every
+   number (mV, MHz, mA, °C, %) so telemetry never shifts layout.
+   ============================================================================ */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- SURFACES (dark base, subtle cool-carbon tint) --------------------- */
+  --vc-bg:            #080B0C;  /* app canvas — deepest */
+  --vc-surface:       #10161A;  /* cards, panels */
+  --vc-surface-2:     #171F24;  /* raised: modals, active rows */
+  --vc-surface-3:     #1F2A30;  /* hover / pressed fill */
+  --vc-overlay:       rgba(4, 7, 8, 0.66); /* modal scrim (>60% for legibility) */
+
+  /* ---- BORDERS & DIVIDERS ------------------------------------------------ */
+  --vc-border:        #24323A;  /* default hairline */
+  --vc-border-strong: #354852;  /* focused / emphasized */
+  --vc-border-faint:  rgba(255, 255, 255, 0.06);
+
+  /* ---- TEXT (contrast verified on --vc-surface) -------------------------- */
+  --vc-text:          #E9F4F1;  /* primary — ~14:1 */
+  --vc-text-muted:    #93A8A4;  /* secondary labels — ~4.8:1 */
+  --vc-text-faint:    #5E736E;  /* disabled / hints — ~3.1:1 */
+  --vc-text-on-accent:#08110A;  /* text sitting on the lime primary */
+
+  /* ---- BRAND / SEMANTIC ACCENTS ------------------------------------------ */
+  --vc-primary:        #B6FF2E;  /* charged electric lime — the hero */
+  --vc-primary-dim:    #8FCC24;  /* pressed / lower emphasis */
+  --vc-primary-soft:   rgba(182, 255, 46, 0.12); /* tint fills, active track */
+
+  --vc-amber:          #FFB020;  /* aggressive / overclock / caution */
+  --vc-amber-soft:     rgba(255, 176, 32, 0.14);
+
+  --vc-danger:         #FF4D4D;  /* thermal throttle / destructive */
+  --vc-danger-soft:    rgba(255, 77, 77, 0.14);
+
+  --vc-info:           #37D0FF;  /* neutral telemetry / links */
+  --vc-info-soft:      rgba(55, 208, 255, 0.14);
+
+  --vc-success:        #34E27A;  /* applied / saved / optimal */
+
+  /* Battery/thermal gauge stops (cool → hot) */
+  --vc-gauge-cold:     #37D0FF;
+  --vc-gauge-ok:       #B6FF2E;
+  --vc-gauge-warm:     #FFB020;
+  --vc-gauge-hot:      #FF4D4D;
+
+  /* ---- GLOW / ELEVATION (electric, restrained) --------------------------- */
+  --vc-shadow-1:  0 1px 2px rgba(0, 0, 0, 0.4);
+  --vc-shadow-2:  0 4px 16px rgba(0, 0, 0, 0.5);
+  --vc-shadow-3:  0 12px 32px rgba(0, 0, 0, 0.6);
+  --vc-glow-primary: 0 0 0 1px rgba(182, 255, 46, 0.4), 0 0 18px rgba(182, 255, 46, 0.28);
+  --vc-glow-danger:  0 0 0 1px rgba(255, 77, 77, 0.45), 0 0 18px rgba(255, 77, 77, 0.30);
+
+  /* ---- TYPOGRAPHY -------------------------------------------------------- */
+  /* Native system stack = fast in a WebView, feels at home on Android.
+     Mono for all numeric telemetry so columns/gauges don't jitter. */
+  --vc-font-ui: system-ui, -apple-system, "Roboto", "Segoe UI", "Helvetica Neue", sans-serif;
+  --vc-font-mono: "JetBrains Mono", "Roboto Mono", ui-monospace, "SF Mono",
+                  "Cascadia Code", Consolas, monospace;
+
+  --vc-fs-xs:   12px;
+  --vc-fs-sm:   14px;
+  --vc-fs-base: 16px;   /* min body on mobile — avoids iOS auto-zoom */
+  --vc-fs-lg:   18px;
+  --vc-fs-xl:   22px;
+  --vc-fs-2xl:  28px;
+  --vc-fs-stat: 34px;   /* big readout numbers (%, MHz) */
+
+  --vc-fw-regular: 400;
+  --vc-fw-medium:  500;
+  --vc-fw-semibold:600;
+  --vc-fw-bold:    700;
+
+  --vc-lh-tight:  1.2;
+  --vc-lh-normal: 1.5;
+  --vc-tracking-caps: 0.08em; /* for UPPERCASE section labels */
+
+  /* ---- RADIUS ------------------------------------------------------------ */
+  --vc-radius-xs: 4px;
+  --vc-radius-sm: 8px;
+  --vc-radius-md: 12px;   /* default card radius */
+  --vc-radius-lg: 16px;
+  --vc-radius-pill: 999px;
+
+  /* ---- SPACING (4/8 rhythm) ---------------------------------------------- */
+  --vc-space-1: 4px;
+  --vc-space-2: 8px;
+  --vc-space-3: 12px;
+  --vc-space-4: 16px;
+  --vc-space-5: 24px;
+  --vc-space-6: 32px;
+  --vc-space-7: 48px;
+
+  /* ---- CONTROLS (sliders/toggles/gauges — the heart of the panel) -------- */
+  --vc-control-h: 44px;               /* min touch target */
+  --vc-track-bg: #24323A;             /* slider/progress rail */
+  --vc-track-fill: var(--vc-primary); /* active fill */
+  --vc-toggle-off: #35484F;
+  --vc-toggle-on: var(--vc-primary);
+  --vc-focus-ring: 0 0 0 2px var(--vc-bg), 0 0 0 4px var(--vc-primary);
+
+  /* ---- MOTION ------------------------------------------------------------ */
+  --vc-dur-fast: 120ms;
+  --vc-dur:      200ms;
+  --vc-ease:     cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* ---- LAYOUT ------------------------------------------------------------ */
+  --vc-maxw: 480px;   /* content column cap inside the manager WebView */
+  --vc-z-nav: 40;
+  --vc-z-modal: 100;
+}
