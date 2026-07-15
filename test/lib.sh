@@ -49,16 +49,22 @@ json_ok() {
 
 # --- throwaway test module ------------------------------------------------
 
-# make_testmod <repo_root> -> echoes path to a fresh module dir wired for a
-# device-free dispatch run: engine/ symlinked to the repo engine, config/ a
-# writable copy of the fixture config, an empty log/, and module.prop if any.
+# make_testmod <repo_root> -> echoes path to a fresh, fully self-contained
+# module dir wired for a device-free run: engine/ COPIED from the repo (a copy,
+# NOT a symlink — engine scripts self-resolve MODDIR via realpath, and a symlink
+# would resolve back to the repo and defeat config isolation), config/ a
+# writable copy of the fixture config, an empty log/, and module.prop.
 make_testmod() {
     _repo=$1
     _m=$(mktemp -d) || return 1
-    ln -s "$_repo/engine" "$_m/engine"
+    cp -r "$_repo/engine" "$_m/engine"
     cp -r "$_repo/test/fixtures/config" "$_m/config"
     mkdir -p "$_m/log"
-    [ -f "$_repo/module.prop" ] && cp "$_repo/module.prop" "$_m/module.prop"
+    if [ -f "$_repo/module.prop" ]; then
+        cp "$_repo/module.prop" "$_m/module.prop"
+    else
+        printf 'id=voltclamp\nname=VoltClamp\nversion=test\n' > "$_m/module.prop"
+    fi
     printf '%s' "$_m"
 }
 

@@ -92,25 +92,28 @@ if [ ! -f "$SERVICE" ]; then
     exit $?
 fi
 
+# A self-contained module dir with a REAL copy of the engine (not a symlink, so
+# WS5's MODDIR self-resolution stays inside our isolated dir).
+BOOTMOD=$(make_testmod "$REPO")
 # Seed settings with a still-armed pendingCommit (simulates a previous boot that
 # applied a risky value but never committed -> suspected bootloop).
-mkdir -p "$MODDIR/config"
-cat > "$MODDIR/config/settings.json" <<'JSON'
+cat > "$BOOTMOD/config/settings.json" <<'JSON'
 { "version": 1, "activeProfile": "extreme", "extremeConfirmed": true,
   "schedule": { "enabled": false, "rules": [] },
   "overrides": { "pendingCommit": { "profile": "extreme", "ts": 1 } } }
 JSON
 
-VOLTCLAMP_TEST=1 MODDIR="$MODDIR" SYSFS_ROOT="$REPO/test/fixtures/sysroot" DRYRUN=1 \
+VOLTCLAMP_TEST=1 MODDIR="$BOOTMOD" SYSFS_ROOT="$REPO/test/fixtures/sysroot" DRYRUN=1 \
     sh "$SERVICE" >/dev/null 2>&1
 
 if lib_have_jq; then
-    PC=$(jq -r '.overrides.pendingCommit // "gone"' "$MODDIR/config/settings.json" 2>/dev/null)
-    EC=$(jq -r '.extremeConfirmed' "$MODDIR/config/settings.json" 2>/dev/null)
+    PC=$(jq -r '.overrides.pendingCommit // "gone"' "$BOOTMOD/config/settings.json" 2>/dev/null)
+    EC=$(jq -r '.extremeConfirmed' "$BOOTMOD/config/settings.json" 2>/dev/null)
     t_assert_eq gone "$PC" 'stale pendingCommit cleared by boot pass'
     t_assert_eq false "$EC" 'extremeConfirmed reset to false by boot pass'
 else
     printf '  SKIP  jq unavailable — cannot assert settings.json disarm\n'
 fi
 
+rm -rf "$BOOTMOD"
 t_summary "SAFEMODE"
