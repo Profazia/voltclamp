@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.exova/
+.next/
+dist/
+build/
+out/
+coverage/
+.turbo/
+.cache/
+*.log
+.DS_Store
