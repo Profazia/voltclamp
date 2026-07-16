@@ -1,0 +1,7 @@
+id=voltclamp
+name=VoltClamp
+version=v1.0.0
+versionCode=10000
+author=VoltClamp Project
+description=Root battery, thermal, CPU/GPU and charging control. Capability-probed, safety-clamped writes with fail-safe boot, panic-reset and on-device WebUI. Magisk & KernelSU compatible.
+updateJson=

@@ -1,0 +1,262 @@
+#!/system/bin/sh
+# VoltClamp — vc-autod: automation daemon (launched by service.sh after apply-boot).
+#
+# Responsibilities:
+#   (a) read schedules/triggers from $VC_DATADIR/automation.json
+#   (b) apply profiles on a HH:MM/day schedule via `vc apply-profile`
+#   (c) watch screen-off/on + charge plug/unplug, fire triggered profiles after delaySec
+#   (d) drive the safety watchdog each tick via `vc watchdog-tick` (BE_2 owns enforcement)
+#   (e) check both disable flags EVERY loop and exit cleanly if set
+#   (f) write a pidfile for reaping; single-instance; crash-safe; never busy-spin
+#
+# EVERY action goes THROUGH `vc` (never writes nodes directly) so all safety gates apply.
+# NOTE: no `set -e` on purpose — a transient error in one tick must not kill the daemon;
+# each action is individually guarded. `set -u`/`-f` catch real bugs / stop globbing.
+
+set -uf
+export LC_ALL=C
+umask 077
+
+VC_MODDIR="${VC_MODDIR:-/data/adb/modules/voltclamp}"
+VC_DATADIR="${VC_DATADIR:-/data/adb/voltclamp}"
+VC_SYSFS_ROOT="${VC_SYSFS_ROOT:-/sys}"
+export VC_MODDIR VC_DATADIR VC_SYSFS_ROOT
+VC_BIN="${VC_BIN:-$VC_MODDIR/bin/vc}"
+VC_DUMPSYS_BIN="${VC_DUMPSYS_BIN:-dumpsys}"
+VC_JQ_BIN="${VC_JQ_BIN:-}"
+
+AUTOD_INTERVAL="${VC_AUTOD_INTERVAL:-5}"
+case "$AUTOD_INTERVAL" in
+  ''|*[!0-9]*) AUTOD_INTERVAL=5 ;;
+esac
+if [ "$AUTOD_INTERVAL" -lt 2 ]; then AUTOD_INTERVAL=2; fi
+
+STATE_DIR="$VC_DATADIR/state"
+PID_FILE="$STATE_DIR/autod.pid"
+CONF_FILE="$VC_DATADIR/automation.json"
+FIRED_DIR="$STATE_DIR/autod-fired"
+TRIG_DIR="$STATE_DIR/autod-trig"
+PREV_FILE="$STATE_DIR/autod-prev"
+
+TAB=$(printf '\t')
+
+# --- helpers ---------------------------------------------------------------
+
+is_disabled() {
+  if [ -f "$VC_MODDIR/disable" ]; then return 0; fi
+  if [ -f "$VC_DATADIR/DISABLE" ]; then return 0; fi
+  return 1
+}
+
+cleanup() {
+  rm -f "$PID_FILE" 2>/dev/null || true
+}
+
+resolve_jq() {
+  if [ -n "$VC_JQ_BIN" ] && command -v "$VC_JQ_BIN" >/dev/null 2>&1; then printf '%s' "$VC_JQ_BIN"; return 0; fi
+  _vd="${VC_VENDORDIR:-$VC_MODDIR/bin/vendor}"
+  for _c in "$_vd/jq-aarch64" "$_vd/jq-arm"; do
+    if [ -x "$_c" ]; then printf '%s' "$_c"; return 0; fi
+  done
+  if command -v jq >/dev/null 2>&1; then printf 'jq'; return 0; fi
+  return 1
+}
+
+# All side effects flow through vc (safety-gated), time-bounded so a hang can't wedge us.
+run_vc() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 60 "$VC_BIN" "$@" >/dev/null 2>&1
+  else
+    "$VC_BIN" "$@" >/dev/null 2>&1
+  fi
+}
+
+dumpsys_q() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 15 "$VC_DUMPSYS_BIN" "$@" 2>/dev/null
+  else
+    "$VC_DUMPSYS_BIN" "$@" 2>/dev/null
+  fi
+}
+
+now_hm()    { date +%H:%M 2>/dev/null; }
+now_date()  { date +%Y-%m-%d 2>/dev/null; }
+now_day()   { date +%a 2>/dev/null | tr '[:upper:]' '[:lower:]' | cut -c1-3; }
+now_epoch() { date +%s 2>/dev/null; }
+
+# Prints on | off | unknown
+screen_state() {
+  _p=$(dumpsys_q power) || _p=""
+  _s=$(printf '%s\n' "$_p" | sed -n 's/.*Display Power: *state=\([A-Za-z]*\).*/\1/p' | head -n1)
+  if [ -z "$_s" ]; then
+    _s=$(printf '%s\n' "$_p" | sed -n 's/.*mScreenState=\([A-Za-z]*\).*/\1/p' | head -n1)
+  fi
+  if [ -z "$_s" ]; then
+    _w=$(printf '%s\n' "$_p" | sed -n 's/.*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n1)
+    case "$_w" in
+      Awake) _s=ON ;;
+      Asleep|Dozing|Dreaming) _s=OFF ;;
+    esac
+  fi
+  case "$_s" in
+    ON|On|on) printf 'on' ;;
+    OFF|Off|off) printf 'off' ;;
+    *) printf 'unknown' ;;
+  esac
+}
+
+# Prints yes | no | unknown
+battery_plugged() {
+  _b=$(dumpsys_q battery) || _b=""
+  if [ -z "$_b" ]; then printf 'unknown'; return 0; fi
+  if printf '%s\n' "$_b" | grep -qiE '(AC|USB|Wireless|Dock) powered: *true'; then
+    printf 'yes'
+  else
+    printf 'no'
+  fi
+}
+
+trigger_condition_holds() {
+  case "$1" in
+    screen-off)       [ "$2" = off ] ;;
+    screen-on)        [ "$2" = on ] ;;
+    charge-plugged)   [ "$3" = yes ] ;;
+    charge-unplugged) [ "$3" = no ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# --- config readers (jq only; never source/eval) ---------------------------
+
+read_schedules() {
+  if [ -z "$JQ" ] || [ ! -f "$CONF_FILE" ]; then return 0; fi
+  "$JQ" -r '
+    if (.enabled // true) then
+      (.schedules // [])[] | select((.enabled // true))
+      | [.id, .profile, .time, ((.days // []) | join(","))] | @tsv
+    else empty end
+  ' "$CONF_FILE" 2>/dev/null
+}
+
+read_triggers() {
+  if [ -z "$JQ" ] || [ ! -f "$CONF_FILE" ]; then return 0; fi
+  "$JQ" -r '
+    if (.enabled // true) then
+      (.triggers // [])[] | select((.enabled // true))
+      | [.id, .event, ((.delaySec // 0) | tostring), .profile] | @tsv
+    else empty end
+  ' "$CONF_FILE" 2>/dev/null
+}
+
+# --- tick work -------------------------------------------------------------
+
+process_schedules() {
+  _hm=$(now_hm)
+  _day=$(now_day)
+  _stamp="$(now_date) $_hm"
+  read_schedules | while IFS="$TAB" read -r _id _prof _time _days; do
+    if [ -z "$_id" ] || [ -z "$_prof" ]; then continue; fi
+    if [ "$_time" != "$_hm" ]; then continue; fi
+    if [ -n "$_days" ]; then
+      case ",$_days," in
+        *",$_day,"*) : ;;
+        *) continue ;;
+      esac
+    fi
+    _ff="$FIRED_DIR/$_id"
+    _last=$(cat "$_ff" 2>/dev/null) || _last=""
+    if [ "$_last" = "$_stamp" ]; then continue; fi
+    mkdir -p "$FIRED_DIR" 2>/dev/null || true
+    printf '%s' "$_stamp" > "$_ff" 2>/dev/null || true
+    run_vc apply-profile "$_prof" || true
+  done
+}
+
+process_triggers() {
+  _scr=$(screen_state)
+  _chg=$(battery_plugged)
+  _now=$(now_epoch)
+
+  _prev_scr=unknown
+  _prev_chg=unknown
+  if [ -f "$PREV_FILE" ]; then
+    _pv=$(cat "$PREV_FILE" 2>/dev/null) || _pv=""
+    _tmp=$(printf '%s\n' "$_pv" | sed -n 's/.*screen=\([a-z]*\).*/\1/p')
+    if [ -n "$_tmp" ]; then _prev_scr=$_tmp; fi
+    _tmp=$(printf '%s\n' "$_pv" | sed -n 's/.*charge=\([a-z]*\).*/\1/p')
+    if [ -n "$_tmp" ]; then _prev_chg=$_tmp; fi
+  fi
+  mkdir -p "$STATE_DIR" 2>/dev/null || true
+  printf 'screen=%s charge=%s' "$_scr" "$_chg" > "$PREV_FILE" 2>/dev/null || true
+
+  _fired=""
+  if [ "$_scr" = off ] && [ "$_prev_scr" != off ] && [ "$_prev_scr" != unknown ]; then _fired="$_fired screen-off"; fi
+  if [ "$_scr" = on ]  && [ "$_prev_scr" != on ]  && [ "$_prev_scr" != unknown ]; then _fired="$_fired screen-on"; fi
+  if [ "$_chg" = yes ] && [ "$_prev_chg" != yes ] && [ "$_prev_chg" != unknown ]; then _fired="$_fired charge-plugged"; fi
+  if [ "$_chg" = no ]  && [ "$_prev_chg" != no ]  && [ "$_prev_chg" != unknown ]; then _fired="$_fired charge-unplugged"; fi
+
+  mkdir -p "$TRIG_DIR" 2>/dev/null || true
+  # _scr/_chg/_now/_fired are inherited by the pipe subshell below (read-only there).
+  read_triggers | while IFS="$TAB" read -r _id _event _delay _prof; do
+    if [ -z "$_id" ] || [ -z "$_prof" ]; then continue; fi
+    _af="$TRIG_DIR/$_id"
+    case " $_fired " in
+      *" $_event "*)
+        if [ ! -f "$_af" ]; then printf '%s' "$_now" > "$_af" 2>/dev/null || true; fi
+        ;;
+    esac
+    if [ -f "$_af" ]; then
+      if ! trigger_condition_holds "$_event" "$_scr" "$_chg"; then
+        rm -f "$_af" 2>/dev/null || true
+        continue
+      fi
+      _armed=$(cat "$_af" 2>/dev/null) || _armed=""
+      case "$_delay" in ''|*[!0-9]*) _delay=0 ;; esac
+      case "$_armed" in ''|*[!0-9]*) _armed=0 ;; esac
+      _elapsed=$(( _now - _armed ))
+      if [ "$_elapsed" -ge "$_delay" ]; then
+        rm -f "$_af" 2>/dev/null || true
+        run_vc apply-profile "$_prof" || true
+      fi
+    fi
+  done
+}
+
+# --- main ------------------------------------------------------------------
+
+main() {
+  # Never start (or race a second copy) when disabled.
+  if is_disabled; then exit 0; fi
+
+  mkdir -p "$STATE_DIR" 2>/dev/null || true
+  if [ -f "$PID_FILE" ]; then
+    _old=$(cat "$PID_FILE" 2>/dev/null) || _old=""
+    if [ -n "$_old" ] && kill -0 "$_old" 2>/dev/null; then
+      exit 0
+    fi
+  fi
+  printf '%s' "$$" > "$PID_FILE" 2>/dev/null || true
+
+  trap 'cleanup; exit 0' INT TERM HUP
+
+  # Nothing to drive without the vc CLI.
+  if [ ! -x "$VC_BIN" ] && ! command -v "$VC_BIN" >/dev/null 2>&1; then
+    cleanup
+    exit 0
+  fi
+
+  JQ=$(resolve_jq) || JQ=""
+
+  while : ; do
+    if is_disabled; then
+      cleanup
+      exit 0
+    fi
+    run_vc watchdog-tick || true
+    process_schedules || true
+    process_triggers || true
+    sleep "$AUTOD_INTERVAL"
+  done
+}
+
+main

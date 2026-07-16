@@ -1,0 +1,13 @@
+{
+  "supported": true,
+  "profile": "balanced",
+  "profiles": ["balanced", "performance", "cool"],
+  "floorEnforced": true,
+  "relaxedActive": false,
+  "zones": [
+    { "id": 0, "type": "cpu-therm", "tempMilliC": 39200, "mode": "enabled" },
+    { "id": 1, "type": "gpu-therm", "tempMilliC": 37500, "mode": "enabled" },
+    { "id": 2, "type": "skin-therm", "tempMilliC": 34100, "mode": "enabled" },
+    { "id": 3, "type": "battery", "tempMilliC": 31400, "mode": "enabled" }
+  ]
+}

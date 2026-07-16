@@ -1,0 +1,28 @@
+{
+  "t": 1717430400,
+  "battery": {
+    "capacity": 78,
+    "status": "Discharging",
+    "health": "Good",
+    "currentMa": -486,
+    "voltageMv": 4187,
+    "tempC": 31.4,
+    "powerW": -2.0
+  },
+  "cpu": {
+    "policies": [
+      { "id": 0, "curFreqMhz": 1094, "governor": "schedutil" },
+      { "id": 4, "curFreqMhz": 1401, "governor": "schedutil" },
+      { "id": 7, "curFreqMhz": 1536, "governor": "schedutil" }
+    ],
+    "online": [0, 1, 2, 3, 4, 5, 6, 7]
+  },
+  "gpu": { "curFreqMhz": 420, "governor": "msm-adreno-tz" },
+  "thermal": {
+    "zones": [
+      { "name": "cpu-therm", "tempC": 39.2 },
+      { "name": "gpu-therm", "tempC": 37.5 },
+      { "name": "skin-therm", "tempC": 34.1 }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+[
+  { "name": "PowerManagerService.WakeLocks", "active": true, "blocked": false },
+  { "name": "alarm_rtc", "active": false, "blocked": false },
+  { "name": "wlan_wow_wl", "active": true, "blocked": false },
+  { "name": "NfcService", "active": false, "blocked": true },
+  { "name": "IPA_WS", "active": false, "blocked": false },
+  { "name": "hal_bluetooth_lock", "active": false, "blocked": false }
+]

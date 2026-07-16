@@ -1,0 +1,9 @@
+{
+  "capacity": 78,
+  "status": "Discharging",
+  "health": "Good",
+  "currentMa": -486,
+  "voltageMv": 4187,
+  "tempC": 31.4,
+  "powerW": -2.0
+}

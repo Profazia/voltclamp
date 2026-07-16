@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "arch": "aarch64",
+  "cpu": {
+    "supported": true,
+    "onlineControl": true,
+    "policies": [
+      {
+        "id": 0,
+        "cpus": [0, 1, 2, 3],
+        "governors": ["schedutil", "performance", "powersave", "ondemand", "conservative", "walt"],
+        "frequencies": [300000, 403200, 499200, 595200, 691200, 806400, 902400, 998400, 1094400, 1209600, 1305600, 1401600, 1497600, 1612800, 1708800, 1804800],
+        "minFreq": 300000,
+        "maxFreq": 1804800
+      },
+      {
+        "id": 4,
+        "cpus": [4, 5, 6],
+        "governors": ["schedutil", "performance", "powersave", "walt"],
+        "frequencies": [710400, 825600, 940800, 1056000, 1171200, 1286400, 1401600, 1497600, 1612800, 1728000, 1843200, 1958400, 2073600, 2188800, 2304000, 2419200],
+        "minFreq": 710400,
+        "maxFreq": 2419200
+      },
+      {
+        "id": 7,
+        "cpus": [7],
+        "governors": ["schedutil", "performance", "powersave", "walt"],
+        "frequencies": [844800, 1075200, 1305600, 1536000, 1766400, 1996800, 2227200, 2457600, 2688000, 2841600, 2956800, 3187200],
+        "minFreq": 844800,
+        "maxFreq": 3187200
+      }
+    ]
+  },
+  "gpu": {
+    "supported": true,
+    "governors": ["msm-adreno-tz", "performance", "powersave", "simple_ondemand"],
+    "frequencies": [220000, 315000, 420000, 525000, 585000, 650000, 719000]
+  },
+  "charge": {
+    "supported": true,
+    "limit": true,
+    "bypass": true,
+    "current": true,
+    "node": "charge_control_limit",
+    "limitRange": [40, 100]
+  },
+  "thermal": {
+    "supported": true,
+    "cooling": true,
+    "profiles": ["balanced", "performance", "cool"]
+  },
+  "screen": {
+    "supported": true,
+    "refresh": { "supported": true, "modes": [60, 90, 120] },
+    "resolution": { "supported": true, "modes": ["1080x2400", "720x1600"] },
+    "brightness": { "supported": true, "min": 1, "max": 255 }
+  },
+  "net": { "supported": true, "mechanism": "netpolicy", "doze": true },
+  "battery": { "supported": true },
+  "profiles": { "supported": true },
+  "miui": { "supported": false, "keys": [] },
+  "wakelock": { "supported": true, "count": 6 }
+}

@@ -1,0 +1,18 @@
+{
+  "supported": true,
+  "limit": { "supported": true, "percent": 80, "min": 40, "max": 100 },
+  "bypass": {
+    "supported": true,
+    "active": false,
+    "deadlineEpoch": 0,
+    "watchdogSec": 900,
+    "reason": "off-by-default; explicit opt-in each time, auto-reverts on watchdog"
+  },
+  "current": { "supported": true, "microAmp": 2000000, "maxMicroAmp": 3000000 },
+  "battery": {
+    "tempDeciC": 314,
+    "capacity": 78,
+    "status": "Discharging",
+    "health": "Good"
+  }
+}

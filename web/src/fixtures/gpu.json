@@ -1,0 +1,9 @@
+{
+  "supported": true,
+  "curFreq": 420000,
+  "minFreq": 220000,
+  "maxFreq": 719000,
+  "governor": "msm-adreno-tz",
+  "availFreqs": [220000, 315000, 420000, 525000, 585000, 650000, 719000],
+  "availGovernors": ["msm-adreno-tz", "performance", "powersave", "simple_ondemand"]
+}

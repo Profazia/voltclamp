@@ -1,0 +1,5 @@
+{
+  "thermal_profile": { "available": true, "value": 0, "supported": [0, 1, 2, 3] },
+  "speed_mode": { "available": true, "value": 0, "supported": [0, 1] },
+  "power_5g_save": { "available": true, "value": 0, "supported": [0, 1] }
+}

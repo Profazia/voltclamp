@@ -1,0 +1,12 @@
+[
+  { "pkg": "com.google.android.youtube", "uid": 10214, "drainPct": 18.4, "mahEstimate": 512.7 },
+  { "pkg": "com.instagram.android", "uid": 10231, "drainPct": 12.9, "mahEstimate": 359.5 },
+  { "pkg": "com.android.chrome", "uid": 10118, "drainPct": 9.7, "mahEstimate": 270.4 },
+  { "pkg": "com.whatsapp", "uid": 10176, "drainPct": 7.1, "mahEstimate": 197.9 },
+  { "pkg": "com.spotify.music", "uid": 10203, "drainPct": 6.3, "mahEstimate": 175.6 },
+  { "pkg": "uid:1000", "uid": 1000, "drainPct": 5.8, "mahEstimate": 161.7 },
+  { "pkg": "org.telegram.messenger", "uid": 10188, "drainPct": 4.2, "mahEstimate": 117.1 },
+  { "pkg": "com.netflix.mediaclient", "uid": 10245, "drainPct": 3.6, "mahEstimate": 100.3 },
+  { "pkg": "uid:0", "uid": 0, "drainPct": 2.9, "mahEstimate": 80.8 },
+  { "pkg": "com.reddit.frontpage", "uid": 10251, "drainPct": 2.1, "mahEstimate": 58.5 }
+]

@@ -1,0 +1,6 @@
+{
+  "mechanism": "netpolicy",
+  "available": true,
+  "doze": "off",
+  "restricted": ["com.facebook.katana", "com.instagram.android"]
+}

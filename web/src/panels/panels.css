@@ -1,0 +1,279 @@
+/* ============================================================================
+   VoltClamp — Feature panel styles (FE_2)
+   Semantic tokens only. Mobile-first, content cap handled by shell (--vc-maxw).
+   ==========================================================================*/
+
+.vcp-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vc-space-4);
+}
+.vcp-row {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  flex-wrap: wrap;
+}
+.vcp-note {
+  font-size: var(--vc-fs-xs);
+  color: var(--vc-text-faint);
+  line-height: var(--vc-lh-normal);
+  margin: 0;
+}
+.vcp-hint {
+  font-size: var(--vc-fs-sm);
+  color: var(--vc-text-muted);
+  line-height: var(--vc-lh-normal);
+  margin: 0;
+}
+
+/* ---- Status line (async write feedback) ----------------------------------- */
+.vcp-status {
+  font-size: var(--vc-fs-xs);
+  font-weight: var(--vc-fw-medium);
+  min-height: 16px;
+  opacity: 0;
+  transition: opacity var(--vc-dur) var(--vc-ease);
+  color: var(--vc-text-muted);
+}
+.vcp-status[data-state="pending"] { color: var(--vc-info); }
+.vcp-status[data-state="ok"] { color: var(--vc-success); }
+.vcp-status[data-state="fail"] { color: var(--vc-danger); }
+
+/* ---- Badges --------------------------------------------------------------- */
+.vcp-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--vc-space-1);
+  font-size: var(--vc-fs-xs);
+  font-weight: var(--vc-fw-semibold);
+  letter-spacing: var(--vc-tracking-caps);
+  text-transform: uppercase;
+  padding: 2px var(--vc-space-2);
+  border-radius: var(--vc-radius-pill);
+  background: var(--vc-surface-3);
+  color: var(--vc-text-muted);
+}
+.vcp-tag-amber { background: var(--vc-amber-soft); color: var(--vc-amber); }
+.vcp-tag-danger { background: var(--vc-danger-soft); color: var(--vc-danger); }
+.vcp-tag-ok { background: var(--vc-primary-soft); color: var(--vc-primary); }
+.vcp-tag-info { background: var(--vc-info-soft); color: var(--vc-info); }
+
+/* ---- CPU core toggle grid ------------------------------------------------- */
+.vcp-cores {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: var(--vc-space-2);
+}
+.vcp-core {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--vc-space-2);
+  padding: var(--vc-space-2) var(--vc-space-3);
+  border: 1px solid var(--vc-border);
+  border-radius: var(--vc-radius-sm);
+  background: var(--vc-surface-2);
+}
+.vcp-core-label {
+  font-family: var(--vc-font-mono);
+  font-size: var(--vc-fs-sm);
+  color: var(--vc-text);
+}
+.vcp-core[data-locked="1"] {
+  opacity: 0.7;
+}
+
+/* ---- Slider readout ------------------------------------------------------- */
+.vcp-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--vc-space-2);
+}
+.vcp-slider-value {
+  font-family: var(--vc-font-mono);
+  font-size: var(--vc-fs-lg);
+  font-weight: var(--vc-fw-semibold);
+  color: var(--vc-text);
+}
+.vcp-slider-value[data-tone="amber"] { color: var(--vc-amber); }
+.vcp-slider-value[data-tone="danger"] { color: var(--vc-danger); }
+
+/* ---- Loud danger warning box (charge bypass / thermal) -------------------- */
+.vcp-warn-box {
+  border: 1px solid var(--vc-danger);
+  border-radius: var(--vc-radius-md);
+  background: var(--vc-danger-soft);
+  padding: var(--vc-space-4);
+  box-shadow: var(--vc-glow-danger);
+}
+.vcp-warn-title {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+  font-size: var(--vc-fs-base);
+  font-weight: var(--vc-fw-bold);
+  color: var(--vc-danger);
+  margin: 0 0 var(--vc-space-2);
+}
+.vcp-warn-body {
+  font-size: var(--vc-fs-sm);
+  color: var(--vc-text);
+  line-height: var(--vc-lh-normal);
+  margin: 0;
+}
+.vcp-warn-body strong { color: var(--vc-danger); }
+.vcp-countdown {
+  font-family: var(--vc-font-mono);
+  font-size: var(--vc-fs-xl);
+  font-weight: var(--vc-fw-bold);
+  color: var(--vc-amber);
+}
+
+/* ---- Searchable list (apps / packages / wakelocks) ------------------------ */
+.vcp-search {
+  width: 100%;
+  height: var(--vc-control-h);
+  padding: 0 var(--vc-space-3);
+  border-radius: var(--vc-radius-sm);
+  border: 1px solid var(--vc-border);
+  background: var(--vc-surface-2);
+  color: var(--vc-text);
+  font-family: var(--vc-font-ui);
+  font-size: var(--vc-fs-base);
+}
+.vcp-search::placeholder { color: var(--vc-text-faint); }
+.vcp-search:focus-visible {
+  outline: none;
+  border-color: var(--vc-border-strong);
+  box-shadow: var(--vc-focus-ring);
+}
+.vcp-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+  border: 1px solid var(--vc-border);
+  border-radius: var(--vc-radius-md);
+  background: var(--vc-surface);
+}
+.vcp-item {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  padding: var(--vc-space-3);
+  border-bottom: 1px solid var(--vc-border-faint);
+}
+.vcp-item:last-child { border-bottom: none; }
+.vcp-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vcp-item-name {
+  font-size: var(--vc-fs-sm);
+  color: var(--vc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vcp-item-sub {
+  font-family: var(--vc-font-mono);
+  font-size: var(--vc-fs-xs);
+  color: var(--vc-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vcp-item-actions {
+  display: flex;
+  gap: var(--vc-space-2);
+  flex-shrink: 0;
+}
+
+/* ---- Automation / profiles ------------------------------------------------ */
+.vcp-profile-row,
+.vcp-rule-row {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  padding: var(--vc-space-3);
+  border: 1px solid var(--vc-border);
+  border-radius: var(--vc-radius-sm);
+  background: var(--vc-surface-2);
+}
+.vcp-rule-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--vc-space-3);
+}
+.vcp-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--vc-space-3);
+}
+.vcp-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vc-space-1);
+}
+.vcp-day {
+  min-width: 40px;
+  height: 36px;
+  border-radius: var(--vc-radius-sm);
+  border: 1px solid var(--vc-border);
+  background: var(--vc-surface-2);
+  color: var(--vc-text-muted);
+  font-size: var(--vc-fs-xs);
+  font-weight: var(--vc-fw-semibold);
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background var(--vc-dur-fast) var(--vc-ease),
+    color var(--vc-dur-fast) var(--vc-ease);
+}
+.vcp-day[aria-pressed="true"] {
+  background: var(--vc-primary-soft);
+  color: var(--vc-primary);
+  border-color: var(--vc-primary-dim);
+}
+.vcp-day:focus-visible {
+  outline: none;
+  box-shadow: var(--vc-focus-ring);
+}
+.vcp-time-input {
+  height: var(--vc-control-h);
+  padding: 0 var(--vc-space-3);
+  border-radius: var(--vc-radius-sm);
+  border: 1px solid var(--vc-border);
+  background: var(--vc-surface-2);
+  color: var(--vc-text);
+  font-family: var(--vc-font-mono);
+  font-size: var(--vc-fs-base);
+}
+.vcp-time-input:focus-visible {
+  outline: none;
+  box-shadow: var(--vc-focus-ring);
+}
+
+/* ---- Misc ----------------------------------------------------------------- */
+.vcp-empty {
+  text-align: center;
+  padding: var(--vc-space-5) var(--vc-space-4);
+  border: 1px dashed var(--vc-border);
+  border-radius: var(--vc-radius-md);
+}
+.vcp-empty-title {
+  font-size: var(--vc-fs-base);
+  font-weight: var(--vc-fw-semibold);
+  color: var(--vc-text);
+  margin: 0 0 var(--vc-space-1);
+}
+.vcp-empty-sub {
+  font-size: var(--vc-fs-sm);
+  color: var(--vc-text-muted);
+  margin: 0;
+  line-height: var(--vc-lh-normal);
+}

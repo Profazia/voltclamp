@@ -1,0 +1,5 @@
+{
+  "brightness": { "available": true, "value": 120, "min": 1, "max": 255 },
+  "refresh": { "available": true, "value": 120, "supported": [60, 90, 120] },
+  "resolution": { "available": true, "value": "1080x2400", "supported": ["1080x2400", "720x1600"] }
+}

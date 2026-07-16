@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "enabled": true,
+  "schedules": [
+    { "id": "night-saver", "profile": "battery-saver", "time": "23:30", "days": ["mon", "tue", "wed", "thu", "sun"], "enabled": true },
+    { "id": "work-daily", "profile": "daily", "time": "08:00", "days": ["mon", "tue", "wed", "thu", "fri"], "enabled": true }
+  ],
+  "triggers": [
+    { "id": "unplug-daily", "event": "charge-unplugged", "delaySec": 5, "profile": "daily", "enabled": true },
+    { "id": "plug-charge-care", "event": "charge-plugged", "delaySec": 0, "profile": "charge-care", "enabled": true },
+    { "id": "screen-off-saver", "event": "screen-off", "delaySec": 120, "profile": "battery-saver", "enabled": false }
+  ]
+}
