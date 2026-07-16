@@ -99,6 +99,11 @@ act_network_set_screenoff_radios() {
 		reply false 42 '{}' "at least one radio required"
 	fi
 
+	# Validate EVERY supplied arg (§4.2) BEFORE probing device support, so a
+	# hostile value is always rejected with 42 regardless of what the host offers.
+	[ -n "$_nr_wifi" ] && validate_bool "$_nr_wifi" wifi
+	[ -n "$_nr_data" ] && validate_bool "$_nr_data" data
+
 	if ! _net_svc_available; then
 		reply true 44 '{"supported":false,"skipped":true}' ""
 	fi
@@ -106,7 +111,6 @@ act_network_set_screenoff_radios() {
 	_nr_applied=""
 
 	if [ -n "$_nr_wifi" ]; then
-		validate_bool "$_nr_wifi" wifi
 		if _net_is_on "$_nr_wifi"; then
 			run_cmd svc wifi enable || :
 			_nr_wifi_state=true
@@ -118,7 +122,6 @@ act_network_set_screenoff_radios() {
 	fi
 
 	if [ -n "$_nr_data" ]; then
-		validate_bool "$_nr_data" data
 		if _net_is_on "$_nr_data"; then
 			run_cmd svc data enable || :
 			_nr_data_state=true

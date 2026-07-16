@@ -21,16 +21,17 @@
 #   thermal.reset       (none)   : clear override (cur_state -> 0 == governor-managed)
 # =============================================================================
 
-VC_SYS="${VC_SYS:-}"
-THERMAL="${VC_SYS}/sys/class/thermal"
+THERMAL="/sys/class/thermal"
 PROFILES="default light moderate aggressive"
+_real() { printf '%s' "${SYSFS_ROOT:-}$1"; }
+_canon() { printf '%s' "${1#"${SYSFS_ROOT:-}"}"; }
 
 allow_node thermal \
-  "${VC_SYS}/sys/class/thermal/thermal_zone*/temp" \
-  "${VC_SYS}/sys/class/thermal/thermal_zone*/type" \
-  "${VC_SYS}/sys/class/thermal/cooling_device*/type" \
-  "${VC_SYS}/sys/class/thermal/cooling_device*/cur_state" \
-  "${VC_SYS}/sys/class/thermal/cooling_device*/max_state"
+  "/sys/class/thermal/thermal_zone*/temp" \
+  "/sys/class/thermal/thermal_zone*/type" \
+  "/sys/class/thermal/cooling_device*/type" \
+  "/sys/class/thermal/cooling_device*/cur_state" \
+  "/sys/class/thermal/cooling_device*/max_state"
 
 # --- helpers ------------------------------------------------------------------
 _vc_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -54,8 +55,8 @@ _clamp() {
   else printf '%s' "$1"; fi
 }
 
-_zones() { for _z in "$THERMAL"/thermal_zone[0-9]*; do [ -d "$_z" ] || continue; printf '%s\n' "$_z"; done; }
-_cooling() { for _c in "$THERMAL"/cooling_device[0-9]*; do [ -d "$_c" ] || continue; printf '%s\n' "$_c"; done; }
+_zones() { for _z in "$(_real "$THERMAL")"/thermal_zone[0-9]*; do [ -d "$_z" ] || continue; _canon "$_z"; printf '\n'; done; }
+_cooling() { for _c in "$(_real "$THERMAL")"/cooling_device[0-9]*; do [ -d "$_c" ] || continue; _canon "$_c"; printf '\n'; done; }
 # CPU/GPU cooling devices are the performance/power knobs we manage.
 _is_managed() { case "$1" in *cpufreq*|*devfreq*|*cpu*|*gpu*|*CPU*|*GPU*) return 0 ;; *) return 1 ;; esac; }
 
@@ -94,7 +95,7 @@ _infer_profile() {
 # =============================================================================
 
 act_thermal_status() {
-  [ -d "$THERMAL" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no thermal sysfs"}' null
+  [ -d "$(_real "$THERMAL")" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no thermal sysfs"}' null
   _maxc=""; _zj="["; _zsep=""
   for _z in $(_zones); do
     _ty=$(read_node "$_z/type"); _c=$(_to_c "$(read_node "$_z/temp")")
@@ -118,7 +119,7 @@ act_thermal_status() {
 act_thermal_set_profile() {
   _profile=$(arg profile)
   validate_enum "$_profile" "$PROFILES" profile || reply false 42 '{}' "unknown thermal profile"
-  [ -d "$THERMAL" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no thermal sysfs"}' null
+  [ -d "$(_real "$THERMAL")" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no thermal sysfs"}' null
   _pct=$(_profile_pct "$_profile")
 
   _applied=0; _revert=""
@@ -149,7 +150,7 @@ $_revert"
 }
 
 act_thermal_reset() {
-  [ -d "$THERMAL" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no thermal sysfs"}' null
+  [ -d "$(_real "$THERMAL")" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no thermal sysfs"}' null
   _applied=0
   for _cd in $(_cooling); do
     _ty=$(read_node "$_cd/type"); _is_managed "$_ty" || continue

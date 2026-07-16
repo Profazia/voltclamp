@@ -37,11 +37,15 @@ _screen_wm_available() {
 	command -v wm >/dev/null 2>&1
 }
 
-# Echo the first writable sysfs brightness node, or empty if none.
+# Echo the first writable sysfs brightness node (canonical path), or empty.
+# Globs against ${SYSFS_ROOT} so discovery works under a test root, then strips
+# the root back to the canonical path (node_exists re-prepends ${SYSFS_ROOT}).
 _screen_brightness_node() {
-	for _sb in /sys/class/leds/lcd-backlight/brightness /sys/class/backlight/*/brightness; do
-		if node_exists "$_sb"; then
-			printf '%s' "$_sb"
+	for _sb in "${SYSFS_ROOT:-}"/sys/class/leds/lcd-backlight/brightness "${SYSFS_ROOT:-}"/sys/class/backlight/*/brightness; do
+		[ -e "$_sb" ] || continue
+		_sbc=${_sb#"${SYSFS_ROOT:-}"}
+		if node_exists "$_sbc"; then
+			printf '%s' "$_sbc"
 			return 0
 		fi
 	done
@@ -49,18 +53,19 @@ _screen_brightness_node() {
 }
 
 # Echo the sysfs max-brightness value if readable, else the default ceiling.
+# max_brightness is read-only, so use read_node (-r) rather than node_exists (-w).
 _screen_brightness_max() {
-	for _sm in /sys/class/leds/lcd-backlight/max_brightness /sys/class/backlight/*/max_brightness; do
-		if node_exists "$_sm"; then
-			_smv=$(read_node "$_sm")
-			case "$_smv" in
-			'' | *[!0-9]*) : ;;
-			*)
-				printf '%s' "$_smv"
-				return 0
-				;;
-			esac
-		fi
+	for _sm in "${SYSFS_ROOT:-}"/sys/class/leds/lcd-backlight/max_brightness "${SYSFS_ROOT:-}"/sys/class/backlight/*/max_brightness; do
+		[ -r "$_sm" ] || continue
+		_smc=${_sm#"${SYSFS_ROOT:-}"}
+		_smv=$(read_node "$_smc") || continue
+		case "$_smv" in
+		'' | *[!0-9]*) : ;;
+		*)
+			printf '%s' "$_smv"
+			return 0
+			;;
+		esac
 	done
 	printf '%s' "$SCREEN_BRIGHTNESS_DEFAULT_MAX"
 }
@@ -92,7 +97,7 @@ _screen_refresh_available() {
 }
 
 act_screen_status() {
-	if ! _screen_settings_available && ! _screen_wm_available; then
+	if ! _screen_settings_available && ! _screen_wm_available && ! _screen_brightness_node >/dev/null; then
 		reply true 44 '{"supported":false,"refresh":{"supported":false,"value":null,"available":[]},"resolution":{"supported":false,"value":null,"available":null},"brightness":{"supported":false,"value":0,"max":255}}' ""
 	fi
 

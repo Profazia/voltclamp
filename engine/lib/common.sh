@@ -304,7 +304,7 @@ _json_read_string() {
     _JBUF=${_JBUF#?}
     case "$_jc" in
       '"') return 0 ;;
-      '\')
+      \\)
         [ -n "$_JBUF" ] || return 1
         _je2=${_JBUF%"${_JBUF#?}"}
         _JBUF=${_JBUF#?}

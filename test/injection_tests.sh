@@ -56,6 +56,21 @@ expect_code_raw() {
     t_assert_eq "$_exp" "$(json_code "$_out")" "$_desc"
 }
 
+# Assert a VALID request was ACCEPTED (not rejected by validation/deny/extreme):
+# code 0 (applied/dry-run) OR 44 (node/tool absent on this host -> skipped). Used
+# for actions that need Android tooling (pm) unavailable in a device-free run.
+expect_accepted() {
+    _act=$1; _args=$2; _desc=$3
+    _b=$(b64 "$_args")
+    _out=$(MODDIR="$TESTMOD" SYSFS_ROOT="$SYSROOT" DRYRUN=1 \
+        sh "$DISPATCH" "$_act" "$_b" 2>/dev/null)
+    _c=$(json_code "$_out")
+    case "$_c" in
+        0|44) t_pass "$_desc" ;;
+        *) t_fail "$_desc (expected accepted [0|44], got [$_c])" ;;
+    esac
+}
+
 printf 'INJECTION suite (DRYRUN, fixture /sys) — every hostile input must be rejected\n\n'
 
 # ---- CPU (WS2) : enum + int-range + core guard ----
@@ -88,10 +103,10 @@ expect_code 42 charging.set_limit '{"limit":"abc"}'                     'chargin
 expect_code 42 charging.set_limit '{"limit":"50; rm -rf /"}'            'charging.set_limit: numeric+injection rejected'
 expect_code 60 charging.set_fastcharge '{"enable":1}'                   'charging.set_fastcharge(1): extreme w/o confirm -> 60'
 
-# ---- THERMAL (WS2) : enum + extreme gate ----
-expect_code 60 thermal.set_profile '{"profile":"aggressive"}'           'thermal.set_profile(aggressive): extreme w/o confirm -> 60'
+# ---- THERMAL (WS2) : enum (additive cooling only — NOT extreme) ----
 expect_code 42 thermal.set_profile '{"profile":"bogus"}'                'thermal.set_profile: unknown enum rejected'
 expect_code 42 thermal.set_profile '{"profile":"light; reboot"}'        'thermal.set_profile: injection rejected'
+expect_code  0 thermal.set_profile '{"profile":"aggressive"}'           'thermal.set_profile(aggressive): valid additive-cooling -> 0'
 
 # ---- DOZE (WS3) : bool ----
 expect_code 42 doze.set_aggressive '{"enabled":"yes"}'                  'doze.set_aggressive: non-bool rejected'
@@ -146,6 +161,8 @@ expect_code    41 cpu.set_governor '"just a string not an object"'      'non-obj
 expect_code 0 cpu.set_governor '{"governor":"powersave"}'               'CONTROL cpu.set_governor(powersave) valid -> 0'
 expect_code 0 charging.set_limit '{"limit":80}'                         'CONTROL charging.set_limit(80) valid -> 0'
 expect_code 0 screen.set_brightness '{"value":100}'                     'CONTROL screen.set_brightness(100) valid -> 0'
-expect_code 0 bloat.disable '{"package":"com.facebook.katana"}'         'CONTROL bloat.disable(non-critical) valid -> 0'
+expect_code 0 thermal.set_profile '{"profile":"moderate"}'              'CONTROL thermal.set_profile(moderate) valid -> 0'
+# bloat needs Android pm (absent device-free) -> a VALID pkg is ACCEPTED (0) or skipped (44), never wrongly rejected.
+expect_accepted bloat.disable '{"package":"com.facebook.katana"}'       'CONTROL bloat.disable(non-critical) accepted (not rejected)'
 
 t_summary "INJECTION"

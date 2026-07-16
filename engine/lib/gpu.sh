@@ -16,29 +16,31 @@
 # -> auto-revert on mismatch (code 45). DRYRUN skips write+verify, reports intent.
 # =============================================================================
 
-VC_SYS="${VC_SYS:-}"
+# Canonical /sys paths; $SYSFS_ROOT is prepended by common.sh (I/O) and _real() (globs).
+_real() { printf '%s' "${SYSFS_ROOT:-}$1"; }
+_canon() { printf '%s' "${1#"${SYSFS_ROOT:-}"}"; }
 
 # Register the GPU nodes this module may touch (glob patterns; WS1 allowlist).
 allow_node gpu \
-  "${VC_SYS}/sys/class/kgsl/kgsl-3d0/devfreq/governor" \
-  "${VC_SYS}/sys/class/kgsl/kgsl-3d0/devfreq/available_governors" \
-  "${VC_SYS}/sys/class/kgsl/kgsl-3d0/devfreq/max_freq" \
-  "${VC_SYS}/sys/class/kgsl/kgsl-3d0/devfreq/min_freq" \
-  "${VC_SYS}/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq" \
-  "${VC_SYS}/sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies" \
-  "${VC_SYS}/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage" \
-  "${VC_SYS}/sys/class/misc/mali0/device/devfreq/*/governor" \
-  "${VC_SYS}/sys/class/misc/mali0/device/devfreq/*/available_governors" \
-  "${VC_SYS}/sys/class/misc/mali0/device/devfreq/*/max_freq" \
-  "${VC_SYS}/sys/class/misc/mali0/device/devfreq/*/min_freq" \
-  "${VC_SYS}/sys/class/misc/mali0/device/devfreq/*/cur_freq" \
-  "${VC_SYS}/sys/class/misc/mali0/device/devfreq/*/available_frequencies" \
-  "${VC_SYS}/sys/devices/platform/*.mali/devfreq/*/governor" \
-  "${VC_SYS}/sys/devices/platform/*.mali/devfreq/*/available_governors" \
-  "${VC_SYS}/sys/devices/platform/*.mali/devfreq/*/max_freq" \
-  "${VC_SYS}/sys/devices/platform/*.mali/devfreq/*/min_freq" \
-  "${VC_SYS}/sys/devices/platform/*.mali/devfreq/*/cur_freq" \
-  "${VC_SYS}/sys/devices/platform/*.mali/devfreq/*/available_frequencies"
+  "/sys/class/kgsl/kgsl-3d0/devfreq/governor" \
+  "/sys/class/kgsl/kgsl-3d0/devfreq/available_governors" \
+  "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq" \
+  "/sys/class/kgsl/kgsl-3d0/devfreq/min_freq" \
+  "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq" \
+  "/sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies" \
+  "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage" \
+  "/sys/class/misc/mali0/device/devfreq/*/governor" \
+  "/sys/class/misc/mali0/device/devfreq/*/available_governors" \
+  "/sys/class/misc/mali0/device/devfreq/*/max_freq" \
+  "/sys/class/misc/mali0/device/devfreq/*/min_freq" \
+  "/sys/class/misc/mali0/device/devfreq/*/cur_freq" \
+  "/sys/class/misc/mali0/device/devfreq/*/available_frequencies" \
+  "/sys/devices/platform/*.mali/devfreq/*/governor" \
+  "/sys/devices/platform/*.mali/devfreq/*/available_governors" \
+  "/sys/devices/platform/*.mali/devfreq/*/max_freq" \
+  "/sys/devices/platform/*.mali/devfreq/*/min_freq" \
+  "/sys/devices/platform/*.mali/devfreq/*/cur_freq" \
+  "/sys/devices/platform/*.mali/devfreq/*/available_frequencies"
 
 # --- tiny JSON helpers --------------------------------------------------------
 _vc_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -67,19 +69,19 @@ _mhz_arr() {
 # --- backend discovery --------------------------------------------------------
 # Echoes the devfreq directory of the active GPU. Empty if none.
 # (Runs in a subshell via $(...), so we DERIVE backend from the path, not a global.)
-_gpu_dir() {
-  _cand="${VC_SYS}/sys/class/kgsl/kgsl-3d0/devfreq"
-  if [ -e "$_cand/governor" ]; then printf '%s' "$_cand"; return 0; fi
-  for _d in "${VC_SYS}/sys/class/misc/mali0/device/devfreq/"* "${VC_SYS}/sys/devices/platform/"*.mali/devfreq/*; do
+_gpu_dir() {   # echoes CANONICAL devfreq dir
+  _cand="/sys/class/kgsl/kgsl-3d0/devfreq"
+  if [ -e "$(_real "$_cand")/governor" ]; then printf '%s' "$_cand"; return 0; fi
+  for _d in "$(_real /sys/class/misc/mali0/device/devfreq)/"* "$(_real /sys/devices/platform)/"*.mali/devfreq/*; do
     [ -e "$_d/governor" ] || continue
-    printf '%s' "$_d"; return 0
+    _canon "$_d"; return 0
   done
   return 1
 }
 _gpu_backend() { case "$1" in *kgsl*) printf 'kgsl' ;; *mali*) printf 'mali' ;; *) printf 'devfreq' ;; esac; }
 _gpu_load() { # echoes integer 0-100 or empty
-  _n="${VC_SYS}/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"
-  [ -e "$_n" ] || return 1
+  _n="/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"
+  [ -e "$(_real "$_n")" ] || return 1
   read_node "$_n" | grep -oE '[0-9]+' | head -n1
 }
 

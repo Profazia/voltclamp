@@ -22,22 +22,22 @@
 # charge-current/voltage write is possible from this module.
 # =============================================================================
 
-VC_SYS="${VC_SYS:-}"
-BATT="${VC_SYS}/sys/class/power_supply/battery"
-FASTCHG="${VC_SYS}/sys/kernel/fast_charge/force_fast_charge"
+BATT="/sys/class/power_supply/battery"
+FASTCHG="/sys/kernel/fast_charge/force_fast_charge"
+_real() { printf '%s' "${SYSFS_ROOT:-}$1"; }   # canonical -> on-disk (for [ -e ] probes)
 
 # Least-privilege: register ONLY the nodes these handlers actually read/write.
 allow_node charging \
-  "${VC_SYS}/sys/class/power_supply/battery/capacity" \
-  "${VC_SYS}/sys/class/power_supply/battery/status" \
-  "${VC_SYS}/sys/class/power_supply/battery/charge_control_limit" \
-  "${VC_SYS}/sys/class/power_supply/battery/charge_control_limit_max" \
-  "${VC_SYS}/sys/class/power_supply/battery/charging_enabled" \
-  "${VC_SYS}/sys/class/power_supply/battery/battery_charging_enabled" \
-  "${VC_SYS}/sys/class/power_supply/battery/constant_charge_current_max" \
-  "${VC_SYS}/sys/class/power_supply/battery/voltage_max" \
-  "${VC_SYS}/sys/class/power_supply/battery/allow_hvdcp3" \
-  "${VC_SYS}/sys/kernel/fast_charge/force_fast_charge"
+  "/sys/class/power_supply/battery/capacity" \
+  "/sys/class/power_supply/battery/status" \
+  "/sys/class/power_supply/battery/charge_control_limit" \
+  "/sys/class/power_supply/battery/charge_control_limit_max" \
+  "/sys/class/power_supply/battery/charging_enabled" \
+  "/sys/class/power_supply/battery/battery_charging_enabled" \
+  "/sys/class/power_supply/battery/constant_charge_current_max" \
+  "/sys/class/power_supply/battery/voltage_max" \
+  "/sys/class/power_supply/battery/allow_hvdcp3" \
+  "/sys/kernel/fast_charge/force_fast_charge"
 
 # --- helpers ------------------------------------------------------------------
 _vc_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -47,8 +47,8 @@ _num_or() { case "$1" in ''|*[!0-9-]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;
 
 # the fast-charge node present on this device (empty if none)
 _fastchg_node() {
-  [ -e "$FASTCHG" ] && { printf '%s' "$FASTCHG"; return 0; }
-  [ -e "$BATT/allow_hvdcp3" ] && { printf '%s' "$BATT/allow_hvdcp3"; return 0; }
+  [ -e "$(_real "$FASTCHG")" ] && { printf '%s' "$FASTCHG"; return 0; }
+  [ -e "$(_real "$BATT/allow_hvdcp3")" ] && { printf '%s' "$BATT/allow_hvdcp3"; return 0; }
   return 1
 }
 _clamp() {
@@ -81,12 +81,12 @@ _apply_or_reply() {
 # =============================================================================
 
 act_charging_status() {
-  [ -d "$BATT" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no battery power_supply"}' null
+  [ -d "$(_real "$BATT")" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no battery power_supply"}' null
   _level=$(_num_or "$(read_node "$BATT/capacity")" 0)
   _statraw=$(read_node "$BATT/status")
   case "$_statraw" in Charging|Full) _chg=true ;; *) _chg=false ;; esac
 
-  if [ -e "$BATT/charge_control_limit" ]; then
+  if [ -e "$(_real "$BATT/charge_control_limit")" ]; then
     _limsup=true; _limit=$(_num_or "$(read_node "$BATT/charge_control_limit")" 0)
   else
     _limsup=false; _limit=0
@@ -111,7 +111,7 @@ act_charging_status() {
 act_charging_set_limit() {
   _limit=$(arg limit)
   validate_int_range "$_limit" 0 100 limit || reply false 42 '{}' "limit out of range (0-100)"
-  [ -e "$BATT/charge_control_limit" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"charge_control_limit absent"}' null
+  [ -e "$(_real "$BATT/charge_control_limit")" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"charge_control_limit absent"}' null
   # HARD bound: never exceed the driver's advertised max control level.
   _cap=$(_num_or "$(read_node "$BATT/charge_control_limit_max")" 100)
   _val=$(_clamp "$_limit" 0 "$_cap")
@@ -132,14 +132,14 @@ act_charging_set_fastcharge() {
 }
 
 act_charging_reset() {
-  [ -d "$BATT" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no battery power_supply"}' null
+  [ -d "$(_real "$BATT")" ] || reply true 44 '{"supported":false,"skipped":true,"reason":"no battery power_supply"}' null
   _n=0
   _reset_one() { # <path> <value> <label>
-    [ -e "$1" ] || return 0
+    [ -e "$(_real "$1")" ] || return 0
     if _try_write "$1" "$2"; then _n=$((_n + 1)); else log warn "reset: $3"; fi
   }
   # 1) remove charge ceiling -> restore to driver max (unlimited)
-  if [ -e "$BATT/charge_control_limit" ]; then
+  if [ -e "$(_real "$BATT/charge_control_limit")" ]; then
     _cap=$(_num_or "$(read_node "$BATT/charge_control_limit_max")" 100)
     _reset_one "$BATT/charge_control_limit" "$_cap" charge_control_limit
   fi
