@@ -101,6 +101,10 @@ net_apply() {
 
 # Prints a JSON array of packages currently on the restrict-background blacklist
 # (best-effort; empty for mechanisms that cannot enumerate).
+# The tr call inside deliberately maps BOTH space and tab to newline (SET2 lists
+# one newline per SET1 char); the repeated newline is intentional, not a word-
+# replacement mistake. Kept verbatim for stable busybox tr behaviour.
+# shellcheck disable=SC2020
 net_restricted_json() (
   _mech=$1
   if [ "$_mech" != netpolicy ]; then

@@ -58,6 +58,6 @@
   "net": { "supported": true, "mechanism": "netpolicy", "doze": true },
   "battery": { "supported": true },
   "profiles": { "supported": true },
-  "miui": { "supported": false, "keys": [] },
+  "miui": { "supported": true, "keys": ["thermal_profile","speed_mode","power_5g_save"] },
   "wakelock": { "supported": true, "count": 6 }
 }

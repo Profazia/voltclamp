@@ -42,6 +42,10 @@ wakelock_is_known() {
   esac
 }
 
+# The tr calls below deliberately map BOTH space and tab to newline: SET2 lists
+# one newline per SET1 char (space,tab), so the repeated newline is intentional,
+# not a word-replacement mistake. Kept verbatim for stable busybox tr behaviour.
+# shellcheck disable=SC2020
 domain_get_wakelock() {
   if ! wakelock_supported; then
     printf '[]'
@@ -61,6 +65,8 @@ domain_get_wakelock() {
     | awk -F'\t' 'BEGIN{printf "[";f=1} {if(!f)printf ",";printf "{\"name\":\"%s\",\"active\":%s,\"blocked\":%s}",$1,$2,$3;f=0} END{printf "]"}'
 }
 
+# Same intentional space+tab -> newline mapping as domain_get_wakelock (SC2020).
+# shellcheck disable=SC2020
 domain_caps_wakelock() {
   if wakelock_supported; then
     _cnt=$(wakelock_detected | tr ' \t' '\n\n' | grep -cE '^[A-Za-z0-9._:-]+$') || _cnt=0

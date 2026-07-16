@@ -17,6 +17,10 @@
 
 # Critical packages that must never be frozen/hibernated (would break core UI/telephony).
 app_is_protected() (
+  # Intentional constant-word subject: a space-padded denylist string that the
+  # pattern arms test $1 for membership against (*" $pkg "*). The constant IS
+  # the data here — not a forgotten variable — so SC2194 is expected.
+  # shellcheck disable=SC2194
   case " android com.android.systemui com.android.settings com.android.phone com.android.shell com.android.providers.settings com.android.keychain com.android.server.telecom com.android.systemui.plugins " in
     *" $1 "*) exit 0 ;;
     *) exit 1 ;;

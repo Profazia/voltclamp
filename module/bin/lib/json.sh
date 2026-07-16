@@ -36,7 +36,6 @@ json_kv() {
 # json_ok [json_data] — emit the success envelope. <json_data> is raw JSON
 # (object/array/scalar); defaults to null. Returns 0.
 json_ok() {
-	VC_EMITTED=1
 	printf '{"ok":true,"data":%s}\n' "${1:-null}"
 	return 0
 }
@@ -50,7 +49,6 @@ json_err() {
 		''|*[!0-9]*) _je_errno=1 ;;
 	esac
 	[ "${_je_errno}" -ne 0 ] || _je_errno=1
-	VC_EMITTED=1
 	printf '{"ok":false,"errno":%s,"error":%s,"message":%s}\n' \
 		"${_je_errno}" "$(json_str "${2:-internal}")" "$(json_str "${3:-error}")"
 	exit "${_je_errno}"
@@ -71,7 +69,7 @@ _jq_bin() {
 	fi
 	case $(uname -m 2>/dev/null || printf 'unknown') in
 		aarch64|arm64) _jqb="${VC_VENDORDIR}/jq-aarch64" ;;
-		arm*|armv7*|armv8l) _jqb="${VC_VENDORDIR}/jq-arm" ;;
+		arm*) _jqb="${VC_VENDORDIR}/jq-arm" ;;
 		*) _jqb="${VC_VENDORDIR}/jq-aarch64" ;;
 	esac
 	if [ -x "${_jqb}" ]; then
