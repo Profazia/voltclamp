@@ -18,11 +18,22 @@
   </head>
   <body>
     <!-- Inline icon sprite (markup, not script/style — CSP-safe, zero fetch).
-         Referenced by <use href="#id"> from the safe DOM icon() helper. -->
+         Referenced by <use href="#id"> from the safe DOM icon() helper.
+         MUST carry display="none" + 0 dims: the HTML `hidden` attribute is NOT
+         honored on an <svg> in Blink (it computes display:inline), so the sprite
+         otherwise renders at the SVG default 300x150 as the first body child and
+         shoves the whole app down ~156px. `display`/`width`/`height` are SVG
+         presentation attributes, NOT the `style` attribute, so they are allowed
+         under the strict CSP (style-src 'self'); a `style="display:none"` here is
+         blocked and was the original cause of the dead band. <use> still resolves
+         symbols from a display:none sprite. -->
     <svg
       xmlns="http://www.w3.org/2000/svg"
       hidden
       aria-hidden="true"
+      display="none"
+      width="0"
+      height="0"
     >
       <defs>
         <g
