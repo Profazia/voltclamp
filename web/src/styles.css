@@ -100,7 +100,7 @@ button {
 /* ==========================================================================
  * APP SHELL
  * ========================================================================*/
-#app {
+#vc-root {
   min-height: 100dvh;
 }
 .vc-app {
@@ -405,6 +405,22 @@ button {
 }
 .vc-field--unsupported .vc-field__hint {
   color: var(--vc-text-faint);
+}
+/* Narrow/mobile (primary 390px target): the inline label|control row runs out
+ * of horizontal room — especially the Charging → charge-bypass field, whose
+ * control carries a long "Bypass charging (input suspend)" switch row that
+ * squeezes the hint into a one-word-per-line column and collides with the
+ * toggle (review I3). Stack the label+hint at full width ABOVE a full-width
+ * control so hint text and switch never overlap. */
+@media (max-width: 560px) {
+  .vc-field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--vc-space-2);
+  }
+  .vc-field__control {
+    width: 100%;
+  }
 }
 
 /* ==========================================================================

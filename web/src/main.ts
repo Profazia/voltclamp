@@ -17,9 +17,9 @@ import.meta.glob("./panels/**/*.ts", { eager: true });
 
 import { App } from "./app";
 
-const root = document.getElementById("app");
+const root = document.getElementById("vc-root");
 if (!root) {
-  throw new Error("VoltClamp: #app mount point missing from index.html");
+  throw new Error("VoltClamp: #vc-root mount point missing from index.html");
 }
 
 const app = new App(root);
