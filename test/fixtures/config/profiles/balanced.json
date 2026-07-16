@@ -1,9 +1,0 @@
-{
-  "id": "balanced",
-  "label": "Balanced",
-  "extreme": false,
-  "actions": [
-    { "id": "cpu.set_governor", "args": { "governor": "schedutil" } },
-    { "id": "charging.set_limit", "args": { "limit": 100 } }
-  ]
-}

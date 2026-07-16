@@ -12,8 +12,3 @@ coverage/
 .cache/
 *.log
 .DS_Store
-
-# Runtime module state (created at install/boot, never committed)
-config/snapshots/
-log/
-TEST_CREDENTIALS.md
