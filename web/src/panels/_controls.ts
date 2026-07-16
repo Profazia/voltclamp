@@ -55,6 +55,7 @@ export function binControl(o: {
     max: Math.max(0, bins.length - 1),
     step: 1,
     value: nearestIndex(o.value),
+    ariaLabel: o.label,
     disabled: o.disabled || bins.length < 2,
     format: (i: number) => (bins.length ? o.format(bins[Math.round(i)]) : "—"),
     onInput: (i: number) => updateReadout(Math.round(i)),

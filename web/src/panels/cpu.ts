@@ -136,6 +136,7 @@ registerPanel({
               onChange: (v) =>
                 void apply(status, () => vcSet(`cpu.online.${i}`, v ? "1" : "0"), `cpu${i} ${v ? "online" : "offline"}`),
             });
+            toggle.el.querySelector("input")?.setAttribute("aria-label", `cpu${i} online`);
             const cell = h("div", { class: "vcp-core", dataset: { locked: locked ? "1" : "0" } }, [
               h("span", { class: "vcp-core-label", text: `cpu${i}` }),
               locked ? h("span", { class: "vcp-tag", text: "boot" }) : toggle.el,
