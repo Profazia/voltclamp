@@ -40,7 +40,7 @@ _wrap_read() {
 }
 
 _sub=${1:-}
-[ "$#" -ge 1 ] && shift
+if [ "$#" -ge 1 ]; then shift; fi
 
 case "$_sub" in
   get)
