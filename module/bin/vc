@@ -1,0 +1,980 @@
+#!/system/bin/sh
+# shellcheck shell=sh
+# vc — VoltClamp root dispatch CLI (the authoritative security boundary).
+#
+# THIS is the trust boundary described in security/THREAT-MODEL.md §2. Its argv
+# and stdin/VC_BODY_JSON are assumed HOSTILE. Every write follows the §2.2 a–f
+# pipeline: (a) subcommand allowlist -> (b) per-arg type validation -> (c)
+# capability check -> (d) clamp to the node's OWN range -> (e) write_node to an
+# allowlisted path -> (f) audit log. Steps (c)–(f) live in BE_2/BE_3's domain
+# handlers; (a)–(b) plus the key allowlist live here. Anything unrecognised
+# fails CLOSED with a machine-readable error and ZERO side effects.
+#
+# Every invocation prints exactly ONE JSON envelope on stdout (CONTRACTS §3):
+#   success: {"ok":true,"data":<value>}
+#   failure: {"ok":false,"errno":N,"error":"<code>","message":"<human>"}
+# errno doubles as the process exit code.
+
+# --- resolve our own install dir BEFORE hardening (so we can source lib/) -----
+# No globbing/`set -f` is active yet; keep this section minimal and quoted.
+VC_SELF=$0
+case $VC_SELF in
+	*/*) VC_SELFDIR=${VC_SELF%/*} ;;
+	*)
+		VC_SELFDIR=$(command -v -- "$VC_SELF" 2>/dev/null || printf '%s' "$VC_SELF")
+		case $VC_SELFDIR in
+			*/*) VC_SELFDIR=${VC_SELFDIR%/*} ;;
+			*) VC_SELFDIR=. ;;
+		esac
+		;;
+esac
+VC_BINDIR=$(CDPATH='' cd -- "$VC_SELFDIR" 2>/dev/null && pwd) || VC_BINDIR=$VC_SELFDIR
+VC_LIBDIR="$VC_BINDIR/lib"
+VC_DOMAINDIR="$VC_BINDIR/domains"
+VC_VENDORDIR="$VC_BINDIR/vendor"
+export VC_BINDIR VC_LIBDIR VC_DOMAINDIR VC_VENDORDIR
+
+# --- source the frozen lib/ API (core FIRST: it applies the hardening header) -
+# shellcheck source=/dev/null
+. "$VC_LIBDIR/core.sh"
+# shellcheck source=/dev/null
+. "$VC_LIBDIR/json.sh"
+# shellcheck source=/dev/null
+. "$VC_LIBDIR/validate.sh"
+# shellcheck source=/dev/null
+. "$VC_LIBDIR/nodes.sh"
+# shellcheck source=/dev/null
+. "$VC_LIBDIR/caps.sh"
+# shellcheck source=/dev/null
+. "$VC_LIBDIR/log.sh"
+
+# --- source the domain handlers (function definitions only, no side effects) --
+for _vc_dom in cpu gpu charge thermal screen net app wakelock miui drain automation; do
+	# shellcheck source=/dev/null
+	. "$VC_DOMAINDIR/$_vc_dom.sh"
+done
+unset _vc_dom
+
+# --- stable machine error codes -> exit numbers (CONTRACTS §3) ----------------
+VC_E_BADSUB=2       # bad_subcommand
+VC_E_ARITY=64       # bad_arity
+VC_E_ARG=22         # bad_arg
+VC_E_PARSE=65       # parse_error
+VC_E_TRAV=63        # traversal
+VC_E_DISABLED=78    # disabled (kill switch present)
+VC_E_INTERNAL=70    # internal
+
+# Boot-apply crash threshold: this many consecutive mid-apply reboots auto-disable.
+VC_BOOT_FAIL_LIMIT=3
+
+# Single literal TAB, used to parse json_flat_parse's tab-separated records.
+VC_TAB=$(printf '\t')
+
+# Max structured-body size read from stdin (defense against a runaway pipe).
+VC_BODY_MAX=65536
+
+# =============================================================================
+# Small shared helpers
+# =============================================================================
+
+# _arity <got> <want> <subcmd> — fail closed unless the operand count matches.
+_arity() {
+	if [ "$1" -ne "$2" ]; then
+		json_err "$VC_E_ARITY" bad_arity "$3 expects exactly $2 argument(s), got $1"
+	fi
+}
+
+# _guard_writes — refuse device/state mutations while the kill switch is present
+# (THREAT-MODEL §6 / M14 — checked FIRST on every write path). Recovery paths
+# (panic-reset) and the boot path (apply-boot, which restores stock) do NOT call
+# this — they must run even when disabled.
+_guard_writes() {
+	if vc_disabled; then
+		json_err "$VC_E_DISABLED" disabled \
+			"VoltClamp is disabled (kill switch present); refusing writes"
+	fi
+	return 0
+}
+
+# _token_ok <value> — the argv token grammar (M1): ^[A-Za-z0-9._:/-]{1,64}$.
+# Defense-in-depth mirror of the JS pre-encode; applied to every dynamic value
+# before it can reach a validator or a handler.
+_token_ok() {
+	case ${1-} in
+		''|*[!A-Za-z0-9._:/-]*) return 1 ;;
+	esac
+	[ "${#1}" -le 64 ]
+}
+
+# _is_int <value> — signed integer (telemetry sensor readings can be negative).
+_is_int() {
+	_ii=$1
+	case $_ii in -*) _ii=${_ii#-} ;; esac
+	case $_ii in ''|*[!0-9]*) return 1 ;; esac
+	return 0
+}
+
+# _fmt_deci <tenths> — render a signed tenths-integer as one-decimal (e.g.
+# 314 -> "31.4", -18 -> "-1.8", 5 -> "0.5"). Pure integer math (sh has no float).
+_fmt_deci() {
+	_fd=$1
+	_fd_sign=''
+	case $_fd in -*) _fd_sign='-'; _fd=${_fd#-} ;; esac
+	printf '%s%s.%s' "$_fd_sign" "$((_fd / 10))" "$((_fd % 10))"
+}
+
+# _wxh_shape <value> — WxH lexical shape gate (screen.resolution). The panel-mode
+# allowlist membership is the screen domain's authority; this is the dispatch
+# pre-check only.
+_wxh_shape() {
+	case $1 in
+		*x*x*|x*|*x) return 1 ;;
+		*x*) : ;;
+		*) return 1 ;;
+	esac
+	_wxw=${1%x*}
+	_wxh=${1#*x}
+	case $_wxw in ''|*[!0-9]*) return 1 ;; esac
+	case $_wxh in ''|*[!0-9]*) return 1 ;; esac
+	{ [ "${#_wxw}" -ge 3 ] && [ "${#_wxw}" -le 5 ]; } || return 1
+	{ [ "${#_wxh}" -ge 3 ] && [ "${#_wxh}" -le 5 ]; } || return 1
+	return 0
+}
+
+# =============================================================================
+# `set <key> <value>` — the key allowlist and the write route (§2.5 / M4)
+# =============================================================================
+
+# _key_type <key> — print the §2.5 value-type token for an allowlisted key;
+# return non-zero for anything NOT on the allowlist (fail closed on unknown key).
+# `cpu.online.<n>` carries a numeric index which is shape-validated here before
+# it can ever influence a node path.
+_key_type() {
+	case $1 in
+		cpu.maxfreq|cpu.minfreq) printf 'uint' ;;
+		cpu.governor)            printf 'enum-from-node' ;;
+		cpu.online.*)
+			_kt_idx=${1#cpu.online.}
+			case $_kt_idx in ''|*[!0-9]*) return 1 ;; esac
+			[ "${#_kt_idx}" -le 3 ] || return 1
+			printf 'bool'
+			;;
+		gpu.maxfreq)  printf 'uint' ;;
+		gpu.governor) printf 'enum-from-node' ;;
+		charge.limit)  printf 'uint' ;;
+		charge.bypass) printf 'bool' ;;
+		screen.refresh)    printf 'uint' ;;
+		screen.resolution) printf 'wxh' ;;
+		screen.brightness) printf 'uint' ;;
+		thermal.profile)   printf 'enum' ;;
+		miui.thermal_profile|miui.speed_mode|miui.power_5g_save) printf 'miui-enum' ;;
+		*) return 1 ;;
+	esac
+}
+
+# _prevalidate <type> <key> <value> — the dispatch-side of the §2.2 validation
+# gate. It runs the node-INDEPENDENT checks it can prove here; the owning domain
+# handler performs the authoritative node-aware validation (enum-from-node,
+# uint-clamped snap, enum membership) before it writes. Fail closed.
+_prevalidate() {
+	case $1 in
+		uint) validate uint "$3" ;;
+		bool) validate bool "$3" ;;
+		wxh)  _wxh_shape "$3" ;;
+		*) return 0 ;;
+	esac
+}
+
+# _route_set <key> <value> — hand off to the owning domain handler, which runs
+# the authoritative (c)–(f) pipeline and SELF-EMITS json_ok/json_err (exits).
+_route_set() {
+	case $1 in
+		cpu.*)     domain_set_cpu "$1" "$2" ;;
+		gpu.*)     domain_set_gpu "$1" "$2" ;;
+		charge.*)  domain_set_charge "$1" "$2" ;;
+		thermal.*) domain_set_thermal "$1" "$2" ;;
+		screen.*)  domain_set_screen "$1" "$2" ;;
+		miui.*)    domain_set_miui "$1" "$2" ;;
+		*) json_err "$VC_E_ARG" bad_arg "no write handler for key: $1" ;;
+	esac
+}
+
+# _do_set <key> <value> — the `set` subcommand body.
+_do_set() {
+	_ds_key=$1
+	_ds_val=$2
+	_guard_writes
+	_token_ok "$_ds_val" || json_err "$VC_E_ARG" bad_arg \
+		"value contains illegal characters or exceeds 64 chars"
+	_ds_type=$(_key_type "$_ds_key") || json_err "$VC_E_ARG" bad_arg \
+		"unknown or unsupported set key: $_ds_key"
+	_prevalidate "$_ds_type" "$_ds_key" "$_ds_val" || json_err "$VC_E_ARG" bad_arg \
+		"value failed validation for key: $_ds_key"
+	_route_set "$_ds_key" "$_ds_val"
+}
+
+# =============================================================================
+# `get <domain>` — read-only, side-effect-free
+# =============================================================================
+
+# _ok_read <fn> — run a bare-fragment reader and wrap its stdout in json_ok;
+# the trailing newline is stripped by command substitution. Non-zero -> json_err.
+_ok_read() {
+	if _or_out=$("$1" 2>/dev/null); then
+		json_ok "$_or_out"
+	else
+		json_err "$VC_E_INTERNAL" internal "failed to read: $1"
+	fi
+}
+
+# _battery_sample — the compact battery object shared by `get battery` and
+# telemetry. Reads power_supply nodes and converts units (µA->mA, µV->mV,
+# deci°C->°C, and derived W). Read-only.
+_battery_sample() {
+	_bs_cap=$(read_node battery.capacity 2>/dev/null || echo 0)
+	_is_int "$_bs_cap" || _bs_cap=0
+	_bs_status=$(read_node battery.status 2>/dev/null || echo Unknown)
+	[ -n "$_bs_status" ] || _bs_status=Unknown
+	_bs_health=$(read_node battery.health 2>/dev/null || echo '')
+	_bs_cur=$(read_node battery.current_now 2>/dev/null || echo 0)
+	_is_int "$_bs_cur" || _bs_cur=0
+	_bs_volt=$(read_node battery.voltage_now 2>/dev/null || echo 0)
+	_is_int "$_bs_volt" || _bs_volt=0
+	_bs_temp=$(read_node battery.temp 2>/dev/null || echo 0)
+	_is_int "$_bs_temp" || _bs_temp=0
+
+	_bs_ma=$((_bs_cur / 1000))
+	_bs_mv=$((_bs_volt / 1000))
+	_bs_tc=$(_fmt_deci "$_bs_temp")
+	_bs_pw=$(_fmt_deci "$((_bs_ma * _bs_mv / 100000))")
+
+	if [ -n "$_bs_health" ]; then
+		_bs_hkv=",\"health\":$(json_str "$_bs_health")"
+	else
+		_bs_hkv=''
+	fi
+	printf '{"capacity":%s,"status":%s%s,"currentMa":%s,"voltageMv":%s,"tempC":%s,"powerW":%s}' \
+		"$_bs_cap" "$(json_str "$_bs_status")" "$_bs_hkv" \
+		"$_bs_ma" "$_bs_mv" "$_bs_tc" "$_bs_pw"
+}
+
+# _active_profile — print the active profile safe-name if the pointer resolves to
+# an existing profile, else nothing. Read-only.
+_active_profile() {
+	_ap_f="$VC_STATEDIR/active-profile"
+	[ -f "$_ap_f" ] || return 0
+	_ap_n=$(cat "$_ap_f" 2>/dev/null || echo '')
+	if validate safe-name "$_ap_n" && [ -f "$VC_PROFILEDIR/$_ap_n.json" ]; then
+		printf '%s' "$_ap_n"
+	fi
+	return 0
+}
+
+# _profiles_array — JSON array of saved profile safe-names. Read-only (no mkdir).
+_profiles_array() {
+	_pa_out='['
+	_pa_first=1
+	set +f
+	for _pa_p in "$VC_PROFILEDIR"/*.json; do
+		[ -f "$_pa_p" ] || continue
+		_pa_b=${_pa_p##*/}
+		_pa_b=${_pa_b%.json}
+		validate safe-name "$_pa_b" || continue
+		if [ "$_pa_first" -eq 1 ]; then _pa_first=0; else _pa_out="$_pa_out,"; fi
+		_pa_out="$_pa_out$(json_str "$_pa_b")"
+	done
+	set -f
+	printf '%s]' "$_pa_out"
+}
+
+# _profile_state — {"active":..,"available":[..]} for `get profile`.
+_profile_state() {
+	_pst_a=$(_active_profile)
+	if [ -n "$_pst_a" ]; then _pst_aj=$(json_str "$_pst_a"); else _pst_aj=null; fi
+	printf '{"active":%s,"available":%s}' "$_pst_aj" "$(_profiles_array)"
+}
+
+# _all_state — aggregate snapshot for `get all`.
+_all_state() {
+	printf '{"cpu":%s,"gpu":%s,"charge":%s,"thermal":%s,"screen":%s,"net":%s,"battery":%s}' \
+		"$(domain_get_cpu 2>/dev/null || echo null)" \
+		"$(domain_get_gpu 2>/dev/null || echo null)" \
+		"$(domain_get_charge 2>/dev/null || echo null)" \
+		"$(domain_get_thermal 2>/dev/null || echo null)" \
+		"$(domain_get_screen 2>/dev/null || echo null)" \
+		"$(domain_get_net 2>/dev/null || echo null)" \
+		"$(_battery_sample 2>/dev/null || echo null)"
+}
+
+# _do_get <domain> — dispatch a read. Domain already enum-validated by caller.
+_do_get() {
+	case $1 in
+		cpu)      _ok_read domain_get_cpu ;;
+		gpu)      _ok_read domain_get_gpu ;;
+		charge)   _ok_read domain_get_charge ;;
+		thermal)  _ok_read domain_get_thermal ;;
+		screen)   _ok_read domain_get_screen ;;
+		net)      _ok_read domain_get_net ;;
+		miui)     _ok_read domain_get_miui ;;
+		wakelock) _ok_read domain_get_wakelock ;;
+		battery)  json_ok "$(_battery_sample)" ;;
+		caps)     json_ok "$(caps_json)" ;;
+		profile)  json_ok "$(_profile_state)" ;;
+		all)      json_ok "$(_all_state)" ;;
+		*) json_err "$VC_E_ARG" bad_arg "unknown domain: $1" ;;
+	esac
+}
+
+# =============================================================================
+# Telemetry (read-only / side-effect-free, S3)
+# =============================================================================
+
+_cpu_telemetry() {
+	_ct_pols=''
+	_ct_online=''
+	set +f
+	for _ct_d in "$VC_SYSFS_ROOT"/devices/system/cpu/cpufreq/policy[0-9]*; do
+		[ -d "$_ct_d" ] || continue
+		_ct_id=${_ct_d##*/policy}
+		case $_ct_id in ''|*[!0-9]*) continue ;; esac
+		_ct_cur=$(cat "$_ct_d/scaling_cur_freq" 2>/dev/null || echo 0)
+		case $_ct_cur in ''|*[!0-9]*) _ct_cur=0 ;; esac
+		_ct_gov=$(cat "$_ct_d/scaling_governor" 2>/dev/null || echo '')
+		_ct_e=$(printf '{"id":%s,"curFreqMhz":%s,"governor":%s}' \
+			"$_ct_id" "$((_ct_cur / 1000))" "$(json_str "$_ct_gov")")
+		if [ -z "$_ct_pols" ]; then _ct_pols=$_ct_e; else _ct_pols="$_ct_pols,$_ct_e"; fi
+	done
+	for _ct_cd in "$VC_SYSFS_ROOT"/devices/system/cpu/cpu[0-9]*; do
+		[ -d "$_ct_cd" ] || continue
+		_ct_n=${_ct_cd##*/cpu}
+		case $_ct_n in ''|*[!0-9]*) continue ;; esac
+		if [ "$_ct_n" = 0 ]; then
+			_ct_st=1
+		else
+			_ct_st=$(cat "$_ct_cd/online" 2>/dev/null || echo 1)
+			[ "$_ct_st" = 0 ] || _ct_st=1
+		fi
+		[ "$_ct_st" = 1 ] || continue
+		if [ -z "$_ct_online" ]; then _ct_online=$_ct_n; else _ct_online="$_ct_online,$_ct_n"; fi
+	done
+	set -f
+	printf '{"policies":[%s],"online":[%s]}' "$_ct_pols" "$_ct_online"
+}
+
+# _gpu_telemetry — {"curFreqMhz":..,"governor":..} or non-zero (omit) if no GPU.
+_gpu_telemetry() {
+	caps_has gpufreq || return 1
+	_gt_gov=$(read_node gpu.gov 2>/dev/null || echo '')
+	_gt_cur=0
+	_gt_maxp=$(node_resolve gpu.max 2>/dev/null || echo '')
+	if [ -n "$_gt_maxp" ]; then
+		_gt_dir=${_gt_maxp%/*}
+		_gt_cur=$(read_node "$_gt_dir/cur_freq" 2>/dev/null || read_node "$_gt_dir/gpuclk" 2>/dev/null || echo 0)
+		case $_gt_cur in ''|*[!0-9]*) _gt_cur=0 ;; esac
+	fi
+	printf '{"curFreqMhz":%s,"governor":%s}' "$((_gt_cur / 1000000))" "$(json_str "$_gt_gov")"
+}
+
+_thermal_telemetry() {
+	_tt_zones=''
+	set +f
+	for _tt_d in "$VC_SYSFS_ROOT"/class/thermal/thermal_zone[0-9]*; do
+		[ -d "$_tt_d" ] || continue
+		_tt_type=$(cat "$_tt_d/type" 2>/dev/null || echo '')
+		[ -n "$_tt_type" ] || continue
+		_tt_temp=$(cat "$_tt_d/temp" 2>/dev/null || echo '')
+		_is_int "$_tt_temp" || continue
+		_tt_e=$(printf '{"name":%s,"tempC":%s}' \
+			"$(json_str "$_tt_type")" "$(_fmt_deci "$((_tt_temp / 100))")")
+		if [ -z "$_tt_zones" ]; then _tt_zones=$_tt_e; else _tt_zones="$_tt_zones,$_tt_e"; fi
+	done
+	set -f
+	printf '{"zones":[%s]}' "$_tt_zones"
+}
+
+# _telemetry_sample — one full 1 Hz frame matching web/src/types.ts TelemetrySample.
+_telemetry_sample() {
+	_ts_t=$(date +%s 2>/dev/null || echo 0)
+	_is_int "$_ts_t" || _ts_t=0
+	_ts_bat=$(_battery_sample)
+	_ts_cpu=$(_cpu_telemetry)
+	_ts_th=$(_thermal_telemetry)
+	if _ts_gpu=$(_gpu_telemetry); then
+		_ts_gpuk=",\"gpu\":$_ts_gpu"
+	else
+		_ts_gpuk=''
+	fi
+	printf '{"t":%s,"battery":%s,"cpu":%s%s,"thermal":%s}' \
+		"$_ts_t" "$_ts_bat" "$_ts_cpu" "$_ts_gpuk" "$_ts_th"
+}
+
+# _do_telemetry — single-shot frame.
+_do_telemetry() {
+	if _dt_s=$(_telemetry_sample); then
+		json_ok "$_dt_s"
+	else
+		json_err "$VC_E_INTERNAL" internal "failed to read telemetry"
+	fi
+}
+
+# _do_telemetry_stream — 1 Hz read-only loop, one envelope line per iteration,
+# until the consumer closes the pipe or the process is killed (the spawn stream).
+_do_telemetry_stream() {
+	while : ; do
+		if _dts_s=$(_telemetry_sample 2>/dev/null); then
+			printf '{"ok":true,"data":%s}\n' "$_dts_s"
+		else
+			printf '{"ok":true,"data":null}\n'
+		fi
+		sleep 1 || break
+	done
+}
+
+# =============================================================================
+# Structured-body transport (VC_BODY_JSON, else stdin) — save-profile / automation
+# =============================================================================
+
+# _read_body — the structured JSON payload: VC_BODY_JSON when set/non-empty
+# (the WebUI spawn transport), else stdin (CLI/tests), size-capped. Never sourced.
+_read_body() {
+	if [ -n "${VC_BODY_JSON:-}" ]; then
+		printf '%s' "${VC_BODY_JSON}"
+		return 0
+	fi
+	if [ -t 0 ]; then
+		return 0
+	fi
+	head -c "$VC_BODY_MAX" 2>/dev/null || true
+}
+
+# =============================================================================
+# Profiles: save / apply / delete / list  (safe-name + strict parse + M12)
+# =============================================================================
+
+# _profile_path <safe-name> — canonical profile path, confined to VC_PROFILEDIR.
+# safe-name already forbids '/' and '.'; the prefix check is belt-and-suspenders.
+_profile_path() {
+	validate safe-name "$1" || return 1
+	case $1 in */*|*..*) return 1 ;; esac
+	_pp="$VC_PROFILEDIR/$1.json"
+	case $_pp in
+		"$VC_PROFILEDIR"/*) : ;;
+		*) return 1 ;;
+	esac
+	printf '%s' "$_pp"
+}
+
+# _do_save_profile <safe-name> — parse the body strictly, re-validate EVERY
+# setting via the same key-allowlist + type gate as `set`, reject the WHOLE
+# payload (zero persisted) on any failure, then persist a canonical flat JSON.
+_do_save_profile() {
+	_sp_name=$1
+	_guard_writes
+	_sp_body=$(_read_body)
+	[ -n "$_sp_body" ] || json_err "$VC_E_PARSE" parse_error "empty profile body"
+
+	_sp_recs=$(printf '%s' "$_sp_body" | json_flat_parse) || json_err "$VC_E_PARSE" parse_error \
+		"profile is not valid flat JSON"
+
+	vc_ensure_datadir
+	_sp_tmp="$VC_STATEDIR/.save.$$"
+	printf '%s\n' "$_sp_recs" > "$_sp_tmp" 2>/dev/null || json_err "$VC_E_INTERNAL" internal \
+		"cannot stage profile for validation"
+
+	# Validate every record. On the first failure we record a "<class>|<msg>"
+	# marker and break; the temp file is removed AFTER the loop so we never
+	# read and unlink the same file inside one read redirect.
+	_sp_ver=''
+	_sp_settings=''
+	_sp_count=0
+	_sp_err=''
+	while IFS="$VC_TAB" read -r _sp_rt _sp_f1 _sp_f2; do
+		case $_sp_rt in
+			version)
+				if ! validate uint "$_sp_f1"; then
+					_sp_err="parse|profile version must be an unsigned integer"
+					break
+				fi
+				_sp_ver=$_sp_f1
+				;;
+			name) : ;;
+			setting)
+				if ! _token_ok "$_sp_f2"; then
+					_sp_err="arg|profile setting '$_sp_f1' has an illegal value"
+					break
+				fi
+				if ! _sp_ty=$(_key_type "$_sp_f1"); then
+					_sp_err="arg|profile contains an unknown key: $_sp_f1"
+					break
+				fi
+				if ! _prevalidate "$_sp_ty" "$_sp_f1" "$_sp_f2"; then
+					_sp_err="arg|profile setting '$_sp_f1' failed validation"
+					break
+				fi
+				_sp_kv="$(json_str "$_sp_f1"):$(json_str "$_sp_f2")"
+				if [ -z "$_sp_settings" ]; then _sp_settings=$_sp_kv; else _sp_settings="$_sp_settings,$_sp_kv"; fi
+				_sp_count=$((_sp_count + 1))
+				;;
+			*) : ;;
+		esac
+	done < "$_sp_tmp"
+	rm -f "$_sp_tmp"
+
+	case $_sp_err in
+		parse\|*) json_err "$VC_E_PARSE" parse_error "${_sp_err#parse|}" ;;
+		arg\|*)   json_err "$VC_E_ARG" bad_arg "${_sp_err#arg|}" ;;
+	esac
+
+	[ -n "$_sp_ver" ] || _sp_ver=1
+	_sp_final=$(printf '{"version":%s,"name":%s,"settings":{%s}}' \
+		"$_sp_ver" "$(json_str "$_sp_name")" "$_sp_settings")
+
+	mkdir -p "$VC_PROFILEDIR" 2>/dev/null || true
+	chmod 700 "$VC_PROFILEDIR" 2>/dev/null || true
+	_sp_dst=$(_profile_path "$_sp_name") || json_err "$VC_E_TRAV" traversal "invalid profile name"
+	_sp_pt="$_sp_dst.tmp.$$"
+	printf '%s\n' "$_sp_final" > "$_sp_pt" 2>/dev/null || json_err "$VC_E_INTERNAL" internal \
+		"failed to write profile"
+	chmod 600 "$_sp_pt" 2>/dev/null || true
+	if ! mv -f "$_sp_pt" "$_sp_dst" 2>/dev/null; then
+		rm -f "$_sp_pt" 2>/dev/null || true
+		json_err "$VC_E_INTERNAL" internal "failed to persist profile"
+	fi
+	log_event save-profile "saved '$_sp_name' ($_sp_count setting(s))"
+	json_ok "$(printf '{"saved":%s,"settings":%s}' "$(json_str "$_sp_name")" "$_sp_count")"
+}
+
+# _set_active <safe-name> — persist the active-profile pointer (survives boot).
+_set_active() {
+	vc_ensure_datadir
+	printf '%s\n' "$1" > "$VC_STATEDIR/active-profile" 2>/dev/null || true
+	chmod 600 "$VC_STATEDIR/active-profile" 2>/dev/null || true
+}
+
+# _do_apply_profile <safe-name> — re-validate every field (reject whole on any
+# shape failure, zero writes), then apply each in a SUBSHELL so a domain json_err
+# (which exits) cannot abort the run. Records the profile as active.
+_do_apply_profile() {
+	_ap_name=$1
+	_guard_writes
+	_ap_dst=$(_profile_path "$_ap_name") || json_err "$VC_E_TRAV" traversal "invalid profile name"
+	[ -f "$_ap_dst" ] || json_err "$VC_E_ARG" bad_arg "profile not found: $_ap_name"
+	_ap_recs=$(json_flat_parse < "$_ap_dst") || json_err "$VC_E_PARSE" parse_error \
+		"stored profile is corrupt: $_ap_name"
+
+	vc_ensure_datadir
+	_ap_tmp="$VC_STATEDIR/.apply.$$"
+	printf '%s\n' "$_ap_recs" > "$_ap_tmp" 2>/dev/null || json_err "$VC_E_INTERNAL" internal \
+		"cannot stage profile"
+
+	# Pass 1: validate every field. Any failure rejects the whole profile
+	# (zero writes). Record the first error and clean up AFTER the loop.
+	_ap_err=''
+	while IFS="$VC_TAB" read -r _ap_rt _ap_k _ap_v; do
+		[ "$_ap_rt" = setting ] || continue
+		if ! _token_ok "$_ap_v"; then
+			_ap_err="profile setting '$_ap_k' has an illegal value"; break
+		fi
+		if ! _ap_ty=$(_key_type "$_ap_k"); then
+			_ap_err="profile contains an unknown key: $_ap_k"; break
+		fi
+		if ! _prevalidate "$_ap_ty" "$_ap_k" "$_ap_v"; then
+			_ap_err="profile setting '$_ap_k' failed validation"; break
+		fi
+	done < "$_ap_tmp"
+	if [ -n "$_ap_err" ]; then
+		rm -f "$_ap_tmp"
+		json_err "$VC_E_ARG" bad_arg "$_ap_err"
+	fi
+
+	# Pass 2: apply each field, isolated so one bad node cannot abort the rest.
+	_ap_applied=0
+	_ap_skipped=0
+	while IFS="$VC_TAB" read -r _ap_rt _ap_k _ap_v; do
+		[ "$_ap_rt" = setting ] || continue
+		if ( _route_set "$_ap_k" "$_ap_v" ) >/dev/null 2>&1; then
+			_ap_applied=$((_ap_applied + 1))
+		else
+			_ap_skipped=$((_ap_skipped + 1))
+			log_event apply-profile "field skipped (unsupported/out-of-range): $_ap_k"
+		fi
+	done < "$_ap_tmp"
+	rm -f "$_ap_tmp"
+
+	_set_active "$_ap_name"
+	log_event apply-profile "applied '$_ap_name' (applied=$_ap_applied skipped=$_ap_skipped)"
+	json_ok "$(printf '{"profile":%s,"applied":%s,"skipped":%s}' \
+		"$(json_str "$_ap_name")" "$_ap_applied" "$_ap_skipped")"
+}
+
+# _do_delete_profile <safe-name>
+_do_delete_profile() {
+	_dp_name=$1
+	_dp_dst=$(_profile_path "$_dp_name") || json_err "$VC_E_TRAV" traversal "invalid profile name"
+	[ -f "$_dp_dst" ] || json_err "$VC_E_ARG" bad_arg "profile not found: $_dp_name"
+	rm -f "$_dp_dst" 2>/dev/null || json_err "$VC_E_INTERNAL" internal "failed to delete profile"
+	if [ "$(_active_profile)" = "$_dp_name" ]; then
+		rm -f "$VC_STATEDIR/active-profile" 2>/dev/null || true
+	fi
+	log_event delete-profile "deleted '$_dp_name'"
+	json_ok "$(printf '{"deleted":%s}' "$(json_str "$_dp_name")")"
+}
+
+# =============================================================================
+# Stock restore (shared by panic-reset and the apply-boot fail-safe)
+# =============================================================================
+
+# _stock_pairs — read stock-defaults.json on stdin, emit "id<TAB>value" per
+# kind=="sysfs" node. jq when available; a strict awk scan otherwise. write_node
+# re-validates every id + value, so a sloppy parse can never write a wrong node.
+_stock_pairs() {
+	# Buffer the document so we can try jq AND fall back to awk without losing
+	# the (single-shot) stdin stream — and so a wrong-arch / broken vendored jq
+	# can never leave us with no restore data (Release-It: don't trust the seam).
+	_sp_doc=$(cat)
+	if _sp_jq=$(_jq_bin 2>/dev/null); then
+		_sp_out=$(printf '%s' "$_sp_doc" | "$_sp_jq" -r \
+			'.nodes[]? | select((.kind=="sysfs") and .id and .value) | "\(.id)\t\(.value)"' 2>/dev/null) || _sp_out=''
+		if [ -n "$_sp_out" ]; then
+			printf '%s\n' "$_sp_out"
+			return 0
+		fi
+	fi
+	printf '%s' "$_sp_doc" | awk '
+		{ doc = doc $0 }
+		END {
+			n = split(doc, part, /}[ \t\r\n]*,[ \t\r\n]*{/)
+			for (i = 1; i <= n; i++) {
+				seg = part[i]; id = ""; val = ""; kind = ""
+				if (match(seg, /"id"[ \t]*:[ \t]*"[^"]*"/)) {
+					s = substr(seg, RSTART, RLENGTH); sub(/^"id"[ \t]*:[ \t]*"/, "", s); sub(/"$/, "", s); id = s
+				}
+				if (match(seg, /"value"[ \t]*:[ \t]*"[^"]*"/)) {
+					s = substr(seg, RSTART, RLENGTH); sub(/^"value"[ \t]*:[ \t]*"/, "", s); sub(/"$/, "", s); val = s
+				}
+				if (match(seg, /"kind"[ \t]*:[ \t]*"[^"]*"/)) {
+					s = substr(seg, RSTART, RLENGTH); sub(/^"kind"[ \t]*:[ \t]*"/, "", s); sub(/"$/, "", s); kind = s
+				}
+				if (id != "" && val != "" && (kind == "" || kind == "sysfs"))
+					printf "%s\t%s\n", id, val
+			}
+		}
+	'
+}
+
+# _restore_stock — write every captured stock node back, then run each domain
+# safety-net hook (thermal->charge->cpu). Best-effort; prints the restored count.
+_restore_stock() {
+	_rs_stock="$VC_STATEDIR/stock-defaults.json"
+	_rs_n=0
+	if [ -f "$_rs_stock" ]; then
+		_rs_pairs=$(_stock_pairs < "$_rs_stock" 2>/dev/null || echo '')
+		if [ -n "$_rs_pairs" ]; then
+			_rs_tmp="$VC_STATEDIR/.restore.$$"
+			if printf '%s\n' "$_rs_pairs" > "$_rs_tmp" 2>/dev/null; then
+				while IFS="$VC_TAB" read -r _rs_id _rs_val; do
+					[ -n "$_rs_id" ] || continue
+					[ -n "$_rs_val" ] || continue
+					_rs_old=$(read_node "$_rs_id" 2>/dev/null || echo '')
+					if write_node "$_rs_id" "$_rs_val"; then
+						log_write "$_rs_id" "$_rs_old" "$_rs_val"
+						_rs_n=$((_rs_n + 1))
+					fi
+				done < "$_rs_tmp"
+				rm -f "$_rs_tmp" 2>/dev/null || true
+			fi
+		fi
+	fi
+	if command -v domain_panic_reset_thermal >/dev/null 2>&1; then domain_panic_reset_thermal || true; fi
+	if command -v domain_panic_reset_charge  >/dev/null 2>&1; then domain_panic_reset_charge  || true; fi
+	if command -v domain_panic_reset_cpu     >/dev/null 2>&1; then domain_panic_reset_cpu     || true; fi
+	printf '%s' "$_rs_n"
+}
+
+# _do_panic_reset — restore stock, clear bypass/thermal-relax, re-online CPUs,
+# disable auto-apply. Runs even when the module is disabled (recovery). MUST log.
+_do_panic_reset() {
+	log_event panic-reset "start"
+	_pr_n=$(_restore_stock)
+	_is_int "$_pr_n" || _pr_n=0
+	rm -f "$VC_STATEDIR/active-profile" "$VC_STATEDIR/applying" 2>/dev/null || true
+	printf '0\n' > "$VC_STATEDIR/boot-fail-count" 2>/dev/null || true
+	log_event panic-reset "done (restored=$_pr_n node(s); auto-apply disabled)"
+	json_ok "$(printf '{"panicReset":true,"restored":%s}' "$_pr_n")"
+}
+
+# =============================================================================
+# Boot apply (internal, fail-safe — THREAT-MODEL §5/§6, M13)
+# =============================================================================
+
+# _boot_key_allowed <key> <value> — guarded keys are NEVER auto-applied at boot:
+# charge.bypass at all, thermal.profile unless it is the safe `balanced` value
+# (thermal-relax must be freshly opted-in each time, §6/M8/M9).
+_boot_key_allowed() {
+	case $1 in
+		charge.bypass) return 1 ;;
+		thermal.profile) [ "$2" = balanced ] || return 1 ;;
+	esac
+	return 0
+}
+
+# _do_apply_boot — the unattended boot path. Owns the applying-sentinel,
+# boot-fail counter, auto-disable, crash detection and profile re-validation.
+# Any invalid/missing/unsupported input yields a stock no-op — never a bootloop.
+_do_apply_boot() {
+	vc_ensure_datadir
+	_ab_sentinel="$VC_STATEDIR/applying"
+	_ab_counter="$VC_STATEDIR/boot-fail-count"
+
+	if vc_disabled; then
+		log_event apply-boot "kill switch present; restoring stock, no apply"
+		_restore_stock >/dev/null 2>&1 || true
+		rm -f "$_ab_sentinel" 2>/dev/null || true
+		json_ok '{"applyBoot":"skipped","reason":"disabled"}'
+		return 0
+	fi
+
+	# Crash detection: a sentinel still set from a previous boot means the last
+	# apply did not finish (likely caused the reboot). Fall back to stock; after
+	# VC_BOOT_FAIL_LIMIT consecutive such boots, auto-disable the module.
+	if [ -f "$_ab_sentinel" ]; then
+		_ab_n=$(cat "$_ab_counter" 2>/dev/null || echo 0)
+		_is_int "$_ab_n" || _ab_n=0
+		_ab_n=$((_ab_n + 1))
+		printf '%s\n' "$_ab_n" > "$_ab_counter" 2>/dev/null || true
+		log_event boot-fail "applying-sentinel present at boot (mid-apply reboot?); count=$_ab_n"
+		_restore_stock >/dev/null 2>&1 || true
+		rm -f "$_ab_sentinel" 2>/dev/null || true
+		if [ "$_ab_n" -ge "$VC_BOOT_FAIL_LIMIT" ]; then
+			: > "$VC_DATADIR/DISABLE" 2>/dev/null || true
+			log_event auto-disable "consecutive boot-apply failures ($_ab_n); module auto-disabled"
+			json_ok "$(printf '{"applyBoot":"auto-disabled","failCount":%s}' "$_ab_n")"
+			return 0
+		fi
+		json_ok "$(printf '{"applyBoot":"skipped","reason":"crash-sentinel","failCount":%s}' "$_ab_n")"
+		return 0
+	fi
+
+	_ab_name=$(_active_profile)
+	if [ -z "$_ab_name" ]; then
+		log_event apply-boot "no active profile; stock no-op"
+		json_ok '{"applyBoot":"noop","reason":"no-active-profile"}'
+		return 0
+	fi
+
+	if ! _ab_dst=$(_profile_path "$_ab_name" 2>/dev/null) || [ ! -f "$_ab_dst" ]; then
+		log_event apply-boot "active profile '$_ab_name' missing; restoring stock"
+		_restore_stock >/dev/null 2>&1 || true
+		json_ok '{"applyBoot":"noop","reason":"profile-missing","restored":"stock"}'
+		return 0
+	fi
+
+	if ! _ab_recs=$(json_flat_parse < "$_ab_dst" 2>/dev/null); then
+		log_event apply-boot "active profile '$_ab_name' is corrupt; restoring stock"
+		_restore_stock >/dev/null 2>&1 || true
+		json_ok '{"applyBoot":"noop","reason":"profile-corrupt","restored":"stock"}'
+		return 0
+	fi
+
+	_ab_tmp="$VC_STATEDIR/.boot.$$"
+	if ! printf '%s\n' "$_ab_recs" > "$_ab_tmp" 2>/dev/null; then
+		json_ok '{"applyBoot":"noop","reason":"stage-failed"}'
+		return 0
+	fi
+
+	# Mark "applying" BEFORE any write so a mid-apply reboot is detectable.
+	: > "$_ab_sentinel" 2>/dev/null || true
+
+	_ab_applied=0
+	_ab_skipped=0
+	_ab_guarded=0
+	while IFS="$VC_TAB" read -r _ab_rt _ab_k _ab_v; do
+		[ "$_ab_rt" = setting ] || continue
+		if ! _boot_key_allowed "$_ab_k" "$_ab_v"; then
+			_ab_guarded=$((_ab_guarded + 1))
+			log_event apply-boot "guarded key skipped at boot: $_ab_k"
+			continue
+		fi
+		if ! _ab_ty=$(_key_type "$_ab_k"); then
+			_ab_skipped=$((_ab_skipped + 1))
+			log_event apply-boot "unknown key skipped: $_ab_k"
+			continue
+		fi
+		if ! _token_ok "$_ab_v" || ! _prevalidate "$_ab_ty" "$_ab_k" "$_ab_v"; then
+			_ab_skipped=$((_ab_skipped + 1))
+			log_event apply-boot "invalid field skipped: $_ab_k"
+			continue
+		fi
+		if ( _route_set "$_ab_k" "$_ab_v" ) >/dev/null 2>&1; then
+			_ab_applied=$((_ab_applied + 1))
+		else
+			_ab_skipped=$((_ab_skipped + 1))
+			log_event apply-boot "field failed (unsupported/out-of-range): $_ab_k"
+		fi
+	done < "$_ab_tmp"
+	rm -f "$_ab_tmp"
+
+	# Success: clear the sentinel and reset the consecutive-failure counter.
+	rm -f "$_ab_sentinel" 2>/dev/null || true
+	printf '0\n' > "$_ab_counter" 2>/dev/null || true
+	log_event apply-boot "applied '$_ab_name' (applied=$_ab_applied skipped=$_ab_skipped guarded=$_ab_guarded)"
+	json_ok "$(printf '{"applyBoot":"applied","profile":%s,"applied":%s,"skipped":%s,"guarded":%s}' \
+		"$(json_str "$_ab_name")" "$_ab_applied" "$_ab_skipped" "$_ab_guarded")"
+}
+
+# =============================================================================
+# Internal seams (NOT in CONTRACTS §4 — callable but never advertised).
+# Approved by the CTO as documented internal extensions: the automation daemon
+# ticks the safety watchdog every 5s and the WebUI reads/writes automation config.
+# =============================================================================
+
+_do_watchdog_tick() {
+	if vc_disabled; then
+		json_ok '{"watchdog":"skipped","reason":"disabled"}'
+		return 0
+	fi
+	if command -v domain_watchdog_tick >/dev/null 2>&1; then
+		if _wt=$(domain_watchdog_tick 2>/dev/null); then
+			json_ok "$_wt"
+		else
+			json_ok '{"watchdog":"error"}'
+		fi
+	else
+		json_ok '{"watchdog":"unavailable"}'
+	fi
+}
+
+_do_automation_set() {
+	_guard_writes
+	_as_body=$(_read_body)
+	[ -n "$_as_body" ] || json_err "$VC_E_PARSE" parse_error "empty automation payload"
+	VC_BODY_JSON=$_as_body
+	export VC_BODY_JSON
+	automation_set
+}
+
+# =============================================================================
+# Dispatch — the hardcoded allowlist. No default that executes.
+# =============================================================================
+
+main() {
+	if [ "$#" -lt 1 ]; then
+		json_err "$VC_E_BADSUB" bad_subcommand "no subcommand given"
+	fi
+	_sub=$1
+	shift
+
+	case $_sub in
+		# --- CONTRACTS §4 public surface (verbatim) ---------------------------
+		get)
+			_arity "$#" 1 get
+			validate enum "$1" cpu gpu charge thermal battery screen net miui wakelock caps profile all \
+				|| json_err "$VC_E_ARG" bad_arg "unknown domain: $1"
+			_do_get "$1"
+			;;
+		set)
+			_arity "$#" 2 set
+			_do_set "$1" "$2"
+			;;
+		apply-profile)
+			_arity "$#" 1 apply-profile
+			validate safe-name "$1" || json_err "$VC_E_ARG" bad_arg "invalid profile name"
+			_do_apply_profile "$1"
+			;;
+		save-profile)
+			_arity "$#" 1 save-profile
+			validate safe-name "$1" || json_err "$VC_E_ARG" bad_arg "invalid profile name"
+			_do_save_profile "$1"
+			;;
+		delete-profile)
+			_arity "$#" 1 delete-profile
+			validate safe-name "$1" || json_err "$VC_E_ARG" bad_arg "invalid profile name"
+			_do_delete_profile "$1"
+			;;
+		list-profiles)
+			_arity "$#" 0 list-profiles
+			json_ok "$(_profiles_array)"
+			;;
+		app)
+			_arity "$#" 2 app
+			validate enum "$1" freeze unfreeze hibernate || json_err "$VC_E_ARG" bad_arg \
+				"app action must be freeze|unfreeze|hibernate"
+			validate pkg-name "$2" || json_err "$VC_E_ARG" bad_arg \
+				"invalid or not-installed package: $2"
+			_guard_writes
+			domain_app "$1" "$2"
+			;;
+		wakelock)
+			_arity "$#" 2 wakelock
+			validate enum "$1" block unblock || json_err "$VC_E_ARG" bad_arg \
+				"wakelock action must be block|unblock"
+			_token_ok "$2" || json_err "$VC_E_ARG" bad_arg "invalid wakelock name"
+			_guard_writes
+			domain_wakelock "$1" "$2"
+			;;
+		net)
+			_arity "$#" 2 net
+			validate enum "$1" restrict allow || json_err "$VC_E_ARG" bad_arg \
+				"net action must be restrict|allow"
+			validate pkg-name "$2" || json_err "$VC_E_ARG" bad_arg \
+				"invalid or not-installed package: $2"
+			_guard_writes
+			domain_set_net "$1" "$2"
+			;;
+		doze)
+			_arity "$#" 1 doze
+			validate enum "$1" on off || json_err "$VC_E_ARG" bad_arg "doze state must be on|off"
+			_guard_writes
+			domain_doze "$1"
+			;;
+		telemetry)
+			_arity "$#" 0 telemetry
+			_do_telemetry
+			;;
+		telemetry-stream)
+			_arity "$#" 0 telemetry-stream
+			_do_telemetry_stream
+			;;
+		drain)
+			_arity "$#" 0 drain
+			_ok_read domain_get_drain
+			;;
+		caps)
+			_arity "$#" 0 caps
+			json_ok "$(caps_json)"
+			;;
+		panic-reset)
+			_arity "$#" 0 panic-reset
+			_do_panic_reset
+			;;
+		apply-boot)
+			_arity "$#" 0 apply-boot
+			_do_apply_boot
+			;;
+		--api)
+			_arity "$#" 0 --api
+			json_ok '{"contract":1}'
+			;;
+
+		# --- internal seams (not in CONTRACTS §4; CTO-approved, unadvertised) --
+		watchdog-tick)
+			_arity "$#" 0 watchdog-tick
+			_do_watchdog_tick
+			;;
+		automation-get)
+			_arity "$#" 0 automation-get
+			_ok_read automation_get
+			;;
+		automation-set)
+			_arity "$#" 0 automation-set
+			_do_automation_set
+			;;
+
+		# --- fail closed: unknown subcommand, ZERO side effects ---------------
+		*)
+			json_err "$VC_E_BADSUB" bad_subcommand "unknown subcommand: $_sub"
+			;;
+	esac
+}
+
+main "$@"

@@ -1,0 +1,60 @@
+VoltClamp — vendored jq (static, offline, root-adjacent)
+========================================================
+
+WHY THIS EXISTS
+---------------
+`vc` parses/validates structured JSON payloads (profiles, automation config,
+stock-defaults) WITHOUT ever sourcing or eval'ing them (THREAT-MODEL M2). The
+preferred parser is a statically-linked jq selected by CPU arch; lib/json.sh
+(`_jq_bin`) resolves it in this order:
+
+    1. $VC_JQ_BIN (explicit override, if set + executable)
+    2. this dir, by `uname -m`:
+         aarch64 / arm64        -> vendor/jq-aarch64
+         arm* / armv7* / armv8l -> vendor/jq-arm
+    3. `jq` on PATH
+
+If NONE is found, the module still works: lib/json.sh's pure-awk
+`json_flat_parse` is the guaranteed fallback and is STRICT for the flat profile
+schema { "version":1, "name":"..", "settings":{ "k":"v", ... } }. It fully
+covers save-profile / apply-profile / apply-boot (the profile round-trip that
+`vc` needs to be safe). jq only adds richer automation-config validation
+(automation.sh, which fails closed with `unsupported` when jq is absent).
+
+VERSION / LICENSE
+-----------------
+jq 1.7.1  (https://github.com/jqlang/jq)
+License: MIT (Copyright (C) 2012 Stephen Dolan and contributors). jq bundles a
+copy of the MIT license in its source tree; redistribution of these binaries is
+permitted under MIT. This is offline, self-contained, and makes ZERO network
+calls at runtime (THREAT-MODEL §4 — no CDN, no fetch).
+
+BINARIES SHIPPED (path this build took)
+---------------------------------------
+Downloaded from the official jqlang GitHub release and verified against the
+release's published sha256sum.txt (checksums matched exactly):
+
+  file (in this dir)   upstream release asset   sha256
+  -------------------  -----------------------  ----------------------------------------------------------------
+  jq-aarch64           jq-linux-arm64           4dd2d8a0661df0b22f1bb9a1f9830f06b6f3b8f7d91211a1ef5d7c4f06a8b4a5
+  jq-arm               jq-linux-armel           d6b86023e0848c93a618a74b6fd741ce62f5d557fd3c2c1d7870663713b2c174
+
+Both are static ELF (aarch64: statically linked; armel: EABI5 statically
+linked), stripped, mode 0755, owned root:root after customize.sh runs
+set_perm_recursive on bin/.
+
+DOWNLOAD URLs (for re-verification / integration drop-in)
+---------------------------------------------------------
+  https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64   -> jq-aarch64
+  https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-armel   -> jq-arm
+  https://github.com/jqlang/jq/releases/download/jq-1.7.1/sha256sum.txt    (release checksum manifest)
+
+To re-verify:
+  sha256sum jq-aarch64 jq-arm
+and compare against the two sums above (which are the upstream
+jq-linux-arm64 / jq-linux-armel sums verbatim).
+
+NOTE: jq-linux-armel (soft-float EABI) is the widest-compatibility 32-bit ARM
+build and runs on armhf devices too. If a hard-float-only build is ever
+required, jq-linux-armhf from the same release is the drop-in (rename to
+jq-arm) — record its sha256 here if you swap it.
