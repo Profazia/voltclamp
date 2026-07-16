@@ -1,0 +1,193 @@
+================================================================================
+ADVERSARIAL AUDIT — Surface 4 of 4: CONFIG INTEGRITY & RECOVERY
+VoltClamp Magisk/KernelSU module — profile file handling + boot/recovery scripts
+Auditor: SecurityAuditor_4   |   Skill loaded: security-review (OWASP/STRIDE)
+================================================================================
+
+VERDICT: CLEAN — 0 Critical, 0 High, 0 Medium; 3 Low/hardening notes.
+All Hard-Blocker MUSTs in scope (B6, M12, M13, M14, S1) CONFIRMED by real,
+executed attacks against the fake-sysfs harness driving the REAL scripts.
+
+--------------------------------------------------------------------------------
+SURFACE & SETUP
+--------------------------------------------------------------------------------
+Audited (my scope only): profile FILE handling (path traversal, parse safety,
+fail-safe) and the boot/recovery scripts:
+  module/service.sh, post-fs-data.sh, customize.sh, uninstall.sh
+  module/bin/vc-autod, module/bin/domains/automation.sh
+  vc apply-profile/save-profile/delete-profile/apply-boot/panic-reset (module/bin/vc)
+  module/bin/lib/json.sh (strict JSON parse), core.sh (disable flag), log.sh (S1)
+NOT audited (other auditors): vc argv-injection internals, safety-clamp math,
+webroot CSP/bridge.
+
+Harness: copied tests/fake-sysfs into /tmp/vcaudit/sys, VC_DATADIR=/tmp/vcaudit/data,
+stubbed pm/am/dumpsys on PATH, host jq via VC_JQ_BIN. Boot scripts exercised through
+a thin shim (/tmp/vcaudit/mod/bin/vc -> `sh <real vc>`) because the on-device
+`#!/system/bin/sh` shebang does not resolve on the x86 audit host — see Note A.
+No login/DB surface exists for this module; all state is on-disk files under
+0700-root VC_DATADIR.
+
+================================================================================
+EXPLOITED (confirmed findings)
+================================================================================
+NONE. No attack in scope produced a bootloop, an arbitrary file read/write/delete,
+a partial dangerous apply, or an unrecoverable/degraded state.
+
+================================================================================
+ATTEMPTED & SAFE (attacks I actually ran that FAILED to break anything)
+================================================================================
+
+[1] PATH TRAVERSAL via profile name — vc:456-465 (_profile_path),
+    vc:881/886/891 (dispatch validate safe-name), validate.sh:71-77 (_v_safe_name)
+    Ran apply-profile / save-profile / delete-profile with:
+      ../../etc/whatever  ..%2f..%2fetc  /data/adb/evil  foo/bar  .  ..  ../secret
+      a/../../b  /tmp/pwned  a.b  ../../../tmp/vcaudit/victim  foo/../../../tmp/...
+    Result: EVERY input rejected at dispatch with
+      {"ok":false,"errno":22,"error":"bad_arg","message":"invalid profile name"}
+    delete-profile on ../../../tmp/vcaudit/victim did NOT delete the planted victim
+    file (still present, 7 bytes). safe-name charset [A-Za-z0-9_-]{1,32} structurally
+    excludes '/' '.' so traversal cannot form; _profile_path adds a redundant
+    `*/*|*..*` reject + prefix-check. Null byte cannot cross an argv boundary; the
+    shell strips it (a "8\0000" body in a value collapses to a valid uint, still
+    range-checked at apply). CONFIRMS B6/M12 safe-name + traversal guard.
+
+[2] SYMLINK planted inside profiles/ pointing outside (0700-root dir, so needs
+    root; tested anyway) — profiles/evil.json -> /tmp/vcaudit/outsidesecret and
+    -> /etc/passwd:
+      apply-profile -> parse_error "stored profile is corrupt" (content only
+        fed to json_flat_parse; NOT sourced/executed; zero writes — spot-checked
+        charge_control_limit unchanged at 70).
+      delete-profile evil -> removes the SYMLINK only; /tmp/vcaudit/outsidesecret
+        still readable afterwards (rm -f on a link never touches the target).
+    No arbitrary read/write/delete via symlink.
+
+[3] PARSE SAFETY — save-profile/apply-boot (json.sh:103-215 json_flat_parse;
+    vc:476-526, 562-588, 772-813). Ran:
+      (a) invalid JSON `{not json`            -> errno 65 parse_error, nothing saved
+      (b) wrong-type version "abc"            -> errno 65 parse_error
+      (b') unknown key evil.key               -> errno 22 bad_arg (key allowlist)
+      (c) `$(reboot)` in a value              -> errno 22 "illegal value" (_token_ok)
+      (c') `a;rm -rf /` in cpu.governor       -> errno 22 "illegal value"
+      (d) empty body                          -> errno 65 "empty profile body"
+      (e) truncated `{"version":1,...`        -> errno 65 parse_error
+      (f) nested object as a setting value    -> errno 65 parse_error (values scalar-only)
+      (f') 5000-deep bracket nesting          -> errno 65 parse_error, no hang
+      (f'') extra top-level key "hax"         -> errno 65 parse_error (only version/name/settings)
+      huge body via stdin (>65 KB)            -> truncated at VC_BODY_MAX=65536 -> parse_error
+      raw control char (newline) in value     -> errno 65 parse_error (psettings ctl-char reject)
+    No-jq fallback: with VC_JQ_BIN=/nonexistent the pure-awk json_flat_parse still
+    gated — invalid rejected, valid accepted. NO bad profile ever persisted.
+    grep of module/bin proves ZERO `eval`, ZERO `source`/`.`-sourcing of any
+    DATADIR/profile/state file: config data is only ever lexed, never executed.
+    CONFIRMS B6/M12 strict parse + never-eval + per-field re-validation.
+    Out-of-range shaped uints (charge.limit=99999) DO persist at save (dispatch
+    can only check uint shape; range is node-dependent) — see Low note L1 —
+    but at APPLY they are skipped/clamped, never written dangerously:
+      apply of charge.limit=99999 -> skipped, node stayed at stock 70;
+      apply of cpu.maxfreq=99999999 -> snapped to real available 1804800.
+    No partial dangerous apply, no brick.
+
+[4] FAIL-SAFE BOOT (vc:724-823 _do_apply_boot; service.sh) — all simulated:
+      - staged-apply sentinel left set from a crashed boot -> auto-apply SKIPPED:
+        boot1 {"applyBoot":"skipped","reason":"crash-sentinel","failCount":1}
+        boot2 failCount:2
+        boot3 {"applyBoot":"auto-disabled","failCount":3} + /data/.../DISABLE written
+        (VC_BOOT_FAIL_LIMIT=3). Device converges to disabled; never permanent loop.
+      - corrupt active profile at boot -> {"applyBoot":"noop","reason":"profile-corrupt","restored":"stock"}
+      - active-profile pointing at a missing file -> noop/no-active-profile (stock)
+      - no active profile -> noop/no-active-profile (stock)
+      - clean valid profile -> {"applyBoot":"applied",...}; sentinel CLEARED,
+        boot-fail-count reset to 0 (was pre-seeded 5).
+      - guarded keys at boot -> charge.bypass + thermal.profile=extreme SKIPPED
+        ({"applied":1,"guarded":2}); only the safe charge.limit applied.
+      Sentinel is written (: > applying) BEFORE the first write and cleared only
+      after the loop completes -> a mid-apply reboot is always detectable.
+    CONFIRMS B6/M13 fail-safe boot, staged-apply flag, auto-disable.
+
+[5] RECOVERY (vc:667-704 _restore_stock/_do_panic_reset; service.sh; uninstall.sh):
+      - customize.sh captured stock defaults BEFORE any write (customize does zero
+        sysfs writes) into state/stock-defaults.json, perms -rw------- (0600),
+        dirs drwx------ (0700). CONFIRMS M14 first-run capture + S2/S5 perms.
+      - tampered fake-sysfs into a DANGEROUS state (charge_limit=45, input_suspend=1,
+        charging_enabled=0, cpu4/5 offline, thermal zones disabled, gov=powersave)
+        then `vc panic-reset` -> {"panicReset":true,"restored":23}; every node back
+        to stock: limit=70, suspend=0, charging=1, cpu4/5 online=1, thermal enabled,
+        gov=performance; active-profile removed, boot-fail-count=0 (auto-apply off).
+      - DISABLE flag boot: with /data/.../DISABLE present, service.sh restored stock
+        (limit 45->70, suspend 1->0, cpu4 0->1, tz0 disabled->enabled), did NOT apply
+        the active "perf" profile, did NOT launch the daemon (no autod.pid).
+        post-fs-data.sh dropped the boot-disabled marker and did no risky writes.
+      - uninstall.sh RAW FALLBACK (vc + stock-defaults absent): forced safe
+        directions on every node — suspend 1->0, charging 0->1, cpu4/6 online->1,
+        thermal zones ->enabled. Never leaves charging/thermal disabled or CPUs off.
+    CONFIRMS M14 panic-reset, boot-survivable DISABLE, clean uninstall.
+
+[6] TAMPER / PERMS — post-fs-data.sh:30-31, customize.sh:142-143, core.sh:48-51.
+    VC_DATADIR, profiles/, state/ are 0700 and stock-defaults.json/audit.log/
+    active-profile are 0600, all chown 0:0 on-device. A non-root app cannot read,
+    plant, or replace a profile / DISABLE flag / stock-defaults file. Confirmed the
+    dir/file modes on disk (drwx------ / -rw-------). No world-writable seam.
+
+[S1] AUDIT LOG (log.sh) — CONFIRMED PRESENT. audit.log (0600) records every WRITE
+     as `<ts> WRITE <node> <old> -> <new>` and every EVENT (panic-reset, apply-boot,
+     boot-fail, auto-disable). Size-capped (262144 bytes / keep 1500 lines).
+
+================================================================================
+UNVERIFIED
+================================================================================
+Note A — On-device boot execution path: the boot scripts invoke `vc`/`vc-autod`
+via their `#!/system/bin/sh` shebang + exec bit, which does not resolve on the x86
+CI host. I verified the LOGIC by driving the identical scripts through a thin
+shim that execs the real vc under `sh` (results above are all against the real
+code). The literal on-device `service.sh -> "$VC_BIN" apply-boot` exec is
+structurally correct (0755 exec bit present on module/bin/vc) but could only be
+observed end-to-end on a real device. Everything the shim proves is script logic;
+the only untested atom is the interpreter resolution itself.
+
+================================================================================
+LOW / HARDENING NOTES (not blockers)
+================================================================================
+L1 (Low, Info) — save-profile persists out-of-range but well-shaped uints
+   (vc:494-516, _prevalidate uint checks shape only). NOT exploitable: apply-time
+   node-aware validation in the domain handlers clamps/skips the value (proven:
+   charge.limit=99999 skipped, cpu.maxfreq snapped to 1804800), so no dangerous
+   apply and no brick ever results. Range is node-dependent so it genuinely cannot
+   be checked at save time. Accept as-is, or record a soft warning in the save
+   response for UX.
+
+L2 (Low, Hardening) — apply-boot clears the crash sentinel AND resets the
+   boot-fail counter immediately on successful completion of the write loop
+   (vc:817-819). This correctly handles a mid-apply crash, but a profile that
+   applies cleanly yet destabilises the device later in the SAME boot would be
+   re-applied every boot without ever incrementing toward auto-disable. In
+   practice this is mitigated because the only auto-appliable keys are per-node
+   clamped (cpu/gpu freq+gov, charge.limit, screen) with thermal throttling left
+   ENABLED and charge.bypass/thermal-relax guarded-skipped — a clamped, thermally-
+   protected value should not panic a kernel. Consider gating the counter reset
+   behind a minimum post-apply uptime (e.g. clear only after N seconds of uptime
+   recorded by the daemon) for defence-in-depth against "applied-then-crashed".
+
+L3 (Low, Defense-in-depth) — the stdin body is size-capped at VC_BODY_MAX=65536
+   (_read_body, vc:447) but the VC_BODY_JSON env transport is returned verbatim
+   with no cap (vc:440-442). The WebUI is the only setter and OS arg/env limits
+   bound it, but applying the same 64 KiB cap to VC_BODY_JSON would be belt-and-
+   suspenders. (Borderline surface-3 territory.)
+
+================================================================================
+MUST CONFIRMATION MATRIX
+================================================================================
+B6  Config integrity & recovery hard blocker ............ CONFIRMED (all sub-MUSTs pass)
+M12 safe-name basename-only + traversal; strict JSON parse;
+    never source/eval; re-validate every field ........... CONFIRMED  [attacks 1,2,3]
+M13 fail-safe boot; staged-apply flag; auto-disable;
+    invalid/missing/corrupt => stock no-op, never loop ... CONFIRMED  [attack 4]
+M14 stock capture first-run-before-write; panic-reset
+    restores ALL nodes; boot-survivable DISABLE flag;
+    clean uninstall restores stock ....................... CONFIRMED  [attacks 5,4c,4b]
+S1  audit log of writes .................................. CONFIRMED (present, 0600, capped)
+
+VERDICT: CLEAN — this surface fails safe under every corrupt/tampered/missing
+profile and every disable/uninstall path I could drive; recovery actually
+restores stock. Ship-ready for this surface. Only the on-device shebang exec
+(Note A) and 3 Low hardening notes remain, none blocking.
+================================================================================
