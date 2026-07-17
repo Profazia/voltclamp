@@ -941,6 +941,11 @@ main() {
 			;;
 		caps)
 			_arity "$#" 0 caps
+			# Per CONTRACTS §caps.sh: `vc caps` (RE)BUILDS the map, then prints
+			# it — so a stale/empty install-time cache (probed before /sys was
+			# populated, or skipped on upgrade) is refreshed against the live
+			# tree instead of being served forever. Probe is atomic + non-fatal.
+			caps_probe 2>/dev/null || true
 			json_ok "$(caps_json)"
 			;;
 		panic-reset)

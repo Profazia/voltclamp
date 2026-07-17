@@ -76,11 +76,11 @@ node_resolve() {
 			_glob_first "devices/system/cpu/cpufreq/policy${_ni}/scaling_available_governors" "devices/system/cpu/cpu${_ni}/cpufreq/scaling_available_governors" ;;
 		cpu.cpu*.online)   _ni=${1#cpu.cpu}; _ni=${_ni%.online}; _ni=$(_node_index "$_ni") || return 1
 			_glob_first "devices/system/cpu/cpu${_ni}/online" ;;
-		gpu.max)   _glob_first "class/kgsl/kgsl-3d0/devfreq/max_freq" "class/devfreq/*.gpu/max_freq" "class/kgsl/kgsl-3d0/max_gpuclk" ;;
-		gpu.min)   _glob_first "class/kgsl/kgsl-3d0/devfreq/min_freq" "class/devfreq/*.gpu/min_freq" ;;
-		gpu.gov)   _glob_first "class/kgsl/kgsl-3d0/devfreq/governor" "class/devfreq/*.gpu/governor" ;;
-		gpu.avail_freq) _glob_first "class/kgsl/kgsl-3d0/devfreq/available_frequencies" "class/devfreq/*.gpu/available_frequencies" ;;
-		gpu.avail_gov)  _glob_first "class/kgsl/kgsl-3d0/devfreq/available_governors" "class/devfreq/*.gpu/available_governors" ;;
+		gpu.max)   _glob_first "class/kgsl/kgsl-3d0/devfreq/max_freq" "class/devfreq/*.gpu/max_freq" "class/devfreq/*kgsl-3d0/max_freq" "class/devfreq/*.gpu@*/max_freq" "class/kgsl/kgsl-3d0/max_gpuclk" ;;
+		gpu.min)   _glob_first "class/kgsl/kgsl-3d0/devfreq/min_freq" "class/devfreq/*.gpu/min_freq" "class/devfreq/*kgsl-3d0/min_freq" "class/devfreq/*.gpu@*/min_freq" ;;
+		gpu.gov)   _glob_first "class/kgsl/kgsl-3d0/devfreq/governor" "class/devfreq/*.gpu/governor" "class/devfreq/*kgsl-3d0/governor" "class/devfreq/*.gpu@*/governor" ;;
+		gpu.avail_freq) _glob_first "class/kgsl/kgsl-3d0/devfreq/available_frequencies" "class/devfreq/*.gpu/available_frequencies" "class/devfreq/*kgsl-3d0/available_frequencies" "class/devfreq/*.gpu@*/available_frequencies" "class/kgsl/kgsl-3d0/gpu_available_frequencies" ;;
+		gpu.avail_gov)  _glob_first "class/kgsl/kgsl-3d0/devfreq/available_governors" "class/devfreq/*.gpu/available_governors" "class/devfreq/*kgsl-3d0/available_governors" "class/devfreq/*.gpu@*/available_governors" ;;
 		thermal.zone*.mode) _ni=${1#thermal.zone}; _ni=${_ni%.mode}; _ni=$(_node_index "$_ni") || return 1
 			_glob_first "class/thermal/thermal_zone${_ni}/mode" "devices/virtual/thermal/thermal_zone${_ni}/mode" ;;
 		thermal.zone*.temp) _ni=${1#thermal.zone}; _ni=${_ni%.temp}; _ni=$(_node_index "$_ni") || return 1
@@ -119,6 +119,12 @@ _node_allowlisted() {
 		class/devfreq/*.gpu/max_freq) return 0 ;;
 		class/devfreq/*.gpu/min_freq) return 0 ;;
 		class/devfreq/*.gpu/governor) return 0 ;;
+		class/devfreq/*kgsl-3d0/max_freq) return 0 ;;
+		class/devfreq/*kgsl-3d0/min_freq) return 0 ;;
+		class/devfreq/*kgsl-3d0/governor) return 0 ;;
+		class/devfreq/*.gpu@*/max_freq) return 0 ;;
+		class/devfreq/*.gpu@*/min_freq) return 0 ;;
+		class/devfreq/*.gpu@*/governor) return 0 ;;
 		class/power_supply/*/charge_control_limit) return 0 ;;
 		class/power_supply/*/charge_control_limit_max) return 0 ;;
 		class/power_supply/*/constant_charge_current_max) return 0 ;;

@@ -89,14 +89,16 @@ _vc_capture_stock_defaults() {
   _vc_capture_one "class/kgsl/kgsl-3d0/devfreq/min_freq" gpu
   _vc_capture_one "class/kgsl/kgsl-3d0/devfreq/governor" gpu
   _vc_capture_one "class/kgsl/kgsl-3d0/max_gpuclk" gpu
-  # GPU — devfreq *.gpu
-  find "$VC_SYSFS_ROOT/class/devfreq" -maxdepth 1 -name '*.gpu' 2>/dev/null \
-    | while IFS= read -r _d; do
-        _n=${_d##*/}
-        _vc_capture_one "class/devfreq/$_n/max_freq" gpu
-        _vc_capture_one "class/devfreq/$_n/min_freq" gpu
-        _vc_capture_one "class/devfreq/$_n/governor" gpu
-      done
+  # GPU — devfreq: *.gpu (legacy), *kgsl-3d0 (Qualcomm/Adreno), *.gpu@* (some SoCs)
+  for _gpat in '*.gpu' '*kgsl-3d0' '*.gpu@*'; do
+    find "$VC_SYSFS_ROOT/class/devfreq" -maxdepth 1 -name "$_gpat" 2>/dev/null \
+      | while IFS= read -r _d; do
+          _n=${_d##*/}
+          _vc_capture_one "class/devfreq/$_n/max_freq" gpu
+          _vc_capture_one "class/devfreq/$_n/min_freq" gpu
+          _vc_capture_one "class/devfreq/$_n/governor" gpu
+        done
+  done
 
   # Charge — every present limit/bypass node across all supplies.
   find "$VC_SYSFS_ROOT/class/power_supply" -maxdepth 1 -mindepth 1 2>/dev/null \

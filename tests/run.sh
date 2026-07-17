@@ -326,15 +326,20 @@ expect_has "corrupt active profile -> stock no-op" '"applyBoot":"noop"'
 # =============================================================================
 echo "-- 8. read paths are side-effect-free (S3) --"
 # =============================================================================
-# fresh isolated tree for a clean fingerprint
+# `vc caps` is a PROBE/BUILD command (CONTRACTS §caps.sh: it re-builds the map),
+# so warm the cache ONCE before fingerprinting — thereafter the read paths below
+# must be side-effect-free. The pure-read caps accessor is `vc get caps`.
+VC caps
+json_ok_shape "caps emits well-formed JSON (probe/build)"
+# fresh isolated tree for a clean fingerprint (cache now warm)
 FP1=$(fingerprint "$SYS")
 DATA_FILES1=$(find "$DATA" -type f 2>/dev/null | LC_ALL=C sort)
 VC telemetry
 expect_ok "telemetry ok"
 json_ok_shape "telemetry emits well-formed JSON"
 expect_has "  telemetry has battery block" '"battery"'
-VC caps
-json_ok_shape "caps emits well-formed JSON"
+VC get caps
+json_ok_shape "get caps emits well-formed JSON (cached read)"
 VC drain
 expect_ok "drain ok (read-only)"
 VC get all
@@ -357,6 +362,85 @@ expect_has "  reports restored nodes" '"restored":2'
 if [ "$(nodeval devices/system/cpu/cpufreq/policy0/scaling_max_freq)" = "1804800" ]; then ok "  cpu maxfreq restored to stock"; else bad "restore-cpu" "$(nodeval devices/system/cpu/cpufreq/policy0/scaling_max_freq)"; fi
 if [ "$(nodeval class/power_supply/battery/charge_control_limit)" = "100" ]; then ok "  charge limit restored to stock"; else bad "restore-chg" "$(nodeval class/power_supply/battery/charge_control_limit)"; fi
 expect_nofile "  auto-apply disabled (active pointer cleared)" "$DATA/state/active-profile"
+
+# =============================================================================
+echo "-- 9b. device adaptation: SD 8 Gen 3 / HyperOS (POCO F7 Pro) layout --"
+# Regression for the real-device gap: this SoC exposes the GPU devfreq node as
+# class/devfreq/<addr>.qcom,kgsl-3d0 (NOT *.gpu / kgsl-3d0/devfreq) and OMITS
+# scaling_available_frequencies (only stats/time_in_state + cpuinfo bounds).
+# The idealized fake-sysfs fixture has neither quirk, so these cases build a
+# dedicated tree and drive the REAL vc against it.
+# =============================================================================
+F7SYS="$WORK/f7-sys"; F7DATA="$WORK/f7-data"
+mkdir -p "$F7SYS" "$F7DATA"
+
+# CPU: GKI policies WITHOUT scaling_available_frequencies; time_in_state present.
+for _p in 0 4 7; do
+	_d="$F7SYS/devices/system/cpu/cpufreq/policy$_p"
+	mkdir -p "$_d/stats"
+	printf '300000\n'  > "$_d/scaling_min_freq"
+	printf '3300000\n' > "$_d/scaling_max_freq"
+	printf '300000\n'  > "$_d/cpuinfo_min_freq"
+	printf '3300000\n' > "$_d/cpuinfo_max_freq"
+	printf '1804800\n' > "$_d/scaling_cur_freq"
+	printf 'walt\n'    > "$_d/scaling_governor"
+	printf 'walt performance powersave\n' > "$_d/scaling_available_governors"
+	printf '300000 21\n1017600 12\n1804800 9\n2803200 4\n3300000 2\n' > "$_d/stats/time_in_state"
+	# deliberately NO scaling_available_frequencies
+done
+for _c in 0 1 2 3 4 5 6 7; do
+	mkdir -p "$F7SYS/devices/system/cpu/cpu$_c"
+	[ "$_c" = 0 ] || printf '1\n' > "$F7SYS/devices/system/cpu/cpu$_c/online"
+done
+# GPU: Qualcomm/Adreno devfreq dir name with the ".qcom,kgsl-3d0" suffix.
+_g="$F7SYS/class/devfreq/3d6a000.qcom,kgsl-3d0"
+mkdir -p "$_g"
+printf '719000000\n' > "$_g/max_freq"
+printf '220000000\n' > "$_g/min_freq"
+printf 'msm-adreno-tz\n' > "$_g/governor"
+printf '719000000 610000000 443000000 220000000\n' > "$_g/available_frequencies"
+printf 'msm-adreno-tz performance powersave\n'      > "$_g/available_governors"
+printf '443000000\n' > "$_g/cur_freq"
+# Battery + a charge limit node so those domains stay green too.
+mkdir -p "$F7SYS/class/power_supply/battery"
+printf '84\n' > "$F7SYS/class/power_supply/battery/capacity"
+printf '100\n' > "$F7SYS/class/power_supply/battery/charge_control_limit"
+
+F7() { OUT=$(VC_SYSFS_ROOT="$F7SYS" VC_DATADIR="$F7DATA" sh "$VC" "$@" 2>&1); RC=$?; }
+
+F7 caps
+expect_ok "F7Pro: caps ok"
+json_ok_shape "F7Pro: caps well-formed"
+expect_has "F7Pro: GPU detected via *.qcom,kgsl-3d0" '"gpu":{"supported":true'
+expect_has "F7Pro: CPU detected" '"cpu":{"supported":true'
+# CPU freq bins derived from time_in_state (no scaling_available_frequencies).
+expect_has "F7Pro: CPU freq bins derived from time_in_state" '"frequencies":[300000'
+
+F7 get cpu
+expect_ok "F7Pro: get cpu ok"
+expect_has "F7Pro: get cpu exposes derived availFreqs" '"availFreqs":[300000'
+
+F7 get gpu
+expect_ok "F7Pro: get gpu ok"
+expect_has "F7Pro: get gpu reports supported" '"supported":true'
+
+# A max-freq SET must snap into the derived set and actually write (GKI policy).
+F7 set cpu.maxfreq 1900000
+expect_ok "F7Pro: cpu.maxfreq snaps to a derived OPP and writes"
+if [ "$(cat "$F7SYS/devices/system/cpu/cpufreq/policy0/scaling_max_freq" | tr -d '\n')" = "1804800" ]; then
+	ok "F7Pro: cpu.maxfreq snapped to nearest OPP (1804800)"
+else
+	bad "F7Pro-cpu-snap" "policy0 max = $(cat "$F7SYS/devices/system/cpu/cpufreq/policy0/scaling_max_freq")"
+fi
+
+# A GPU max-freq SET must resolve the qcom devfreq path and write.
+F7 set gpu.maxfreq 600000000
+expect_ok "F7Pro: gpu.maxfreq resolves qcom devfreq path and writes"
+if [ "$(cat "$_g/max_freq" | tr -d '\n')" = "610000000" ]; then
+	ok "F7Pro: gpu.maxfreq snapped to nearest OPP (610000000)"
+else
+	bad "F7Pro-gpu-snap" "gpu max = $(cat "$_g/max_freq")"
+fi
 
 # =============================================================================
 echo "-- 10. delegated suites (BE_2 safety, BE_3 soft) --"

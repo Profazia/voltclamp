@@ -111,7 +111,19 @@ else
 fi
 
 # ============================================================================
-# 3. Launch BE_3's automation daemon (heartbeat that drives watchdog-tick).
+# 3. Refresh the capability cache at boot. The install-time probe in
+#    customize.sh can run before /sys is fully populated (or be skipped on an
+#    upgrade), which leaves a stale/empty caps.json and makes the WebUI report
+#    every feature as unavailable. A late-boot re-probe against the now-settled
+#    /sys tree fixes that. Read-only, non-fatal, time-bounded.
+# ============================================================================
+if [ -x "$VC_BIN" ]; then
+  run_bounded "$APPLY_TIMEOUT_SECS" "$VC_BIN" caps >/dev/null 2>&1 || true
+  log_boot "caps re-probed"
+fi
+
+# ============================================================================
+# 4. Launch BE_3's automation daemon (heartbeat that drives watchdog-tick).
 # ============================================================================
 launch_daemon
 

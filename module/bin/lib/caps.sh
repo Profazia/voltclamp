@@ -60,6 +60,13 @@ _caps_cpu_block() {
 		_pid=${_pd##*/policy}
 		case $_pid in ''|*[!0-9]*) continue ;; esac
 		_af=$(cat "$_pd/scaling_available_frequencies" 2>/dev/null || true)
+		# Derived-OPP fallback: kernels that omit scaling_available_frequencies
+		# (e.g. SD 8 Gen 3 / HyperOS) still expose stats/time_in_state and the
+		# cpuinfo bounds. cpu_avail_freqs (domains/cpu.sh) turns those into a
+		# usable set so the UI gets frequency bins instead of an empty list.
+		if [ -z "$_af" ] && command -v cpu_avail_freqs >/dev/null 2>&1; then
+			_af=$(cpu_avail_freqs policy "$_pid" 2>/dev/null || true)
+		fi
 		_ag=$(cat "$_pd/scaling_available_governors" 2>/dev/null || true)
 		_cpus=$(cat "$_pd/affected_cpus" 2>/dev/null || true)
 		[ -n "$_cpus" ] || _cpus=$(cat "$_pd/related_cpus" 2>/dev/null || true)
@@ -81,7 +88,7 @@ _caps_gpu_block() {
 	_gpu_sup=false
 	_gpu_af=''
 	_gpu_ag=''
-	if _glob_exists "class/kgsl/kgsl-3d0/devfreq/max_freq" "class/devfreq/*.gpu/max_freq" "class/kgsl/kgsl-3d0/max_gpuclk"; then
+	if _glob_exists "class/kgsl/kgsl-3d0/devfreq/max_freq" "class/devfreq/*.gpu/max_freq" "class/devfreq/*kgsl-3d0/max_freq" "class/devfreq/*.gpu@*/max_freq" "class/kgsl/kgsl-3d0/max_gpuclk"; then
 		_gpu_sup=true
 		_gpu_af=$(read_node gpu.avail_freq 2>/dev/null || true)
 		_gpu_ag=$(read_node gpu.avail_gov 2>/dev/null || true)
@@ -199,8 +206,8 @@ _caps_build() {
 _caps_build_features() {
 	_cf_cpufreq=0;   if _glob_exists "devices/system/cpu/cpufreq/policy[0-9]*/scaling_max_freq" "devices/system/cpu/cpu[0-9]*/cpufreq/scaling_max_freq"; then _cf_cpufreq=1; fi
 	_cf_online=0;    if _glob_exists "devices/system/cpu/cpu[1-9]*/online"; then _cf_online=1; fi
-	_cf_gpufreq=0;   if _glob_exists "class/kgsl/kgsl-3d0/devfreq/max_freq" "class/devfreq/*.gpu/max_freq" "class/kgsl/kgsl-3d0/max_gpuclk"; then _cf_gpufreq=1; fi
-	_cf_gpugov=0;    if _glob_exists "class/kgsl/kgsl-3d0/devfreq/governor" "class/devfreq/*.gpu/governor"; then _cf_gpugov=1; fi
+	_cf_gpufreq=0;   if _glob_exists "class/kgsl/kgsl-3d0/devfreq/max_freq" "class/devfreq/*.gpu/max_freq" "class/devfreq/*kgsl-3d0/max_freq" "class/devfreq/*.gpu@*/max_freq" "class/kgsl/kgsl-3d0/max_gpuclk"; then _cf_gpufreq=1; fi
+	_cf_gpugov=0;    if _glob_exists "class/kgsl/kgsl-3d0/devfreq/governor" "class/devfreq/*.gpu/governor" "class/devfreq/*kgsl-3d0/governor" "class/devfreq/*.gpu@*/governor"; then _cf_gpugov=1; fi
 	_cf_chglimit=0;  if _glob_exists "class/power_supply/*/charge_control_limit" "class/power_supply/*/charge_stop_level" "class/power_supply/*/charge_stop_threshold"; then _cf_chglimit=1; fi
 	_cf_chgcur=0;    if _glob_exists "class/power_supply/*/constant_charge_current_max" "class/power_supply/*/input_current_limit"; then _cf_chgcur=1; fi
 	_cf_chgbyp=0;    if _glob_exists "class/power_supply/*/charging_enabled" "class/power_supply/*/battery_charging_enabled" "class/power_supply/*/input_suspend" "class/power_supply/*/op_disable_charge" "class/power_supply/*/batt_slate_mode"; then _cf_chgbyp=1; fi

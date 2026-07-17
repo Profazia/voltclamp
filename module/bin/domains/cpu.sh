@@ -79,6 +79,85 @@ _cpu_freq_path() {
   esac
 }
 
+# cpu_avail_freqs <layout> <idx> — print the policy's available DVFS operating
+# points (kHz, whitespace-separated), discovered from the DEVICE'S OWN nodes.
+# Never a hardcoded guess. Sources, in priority order:
+#   1. scaling_available_frequencies      (the canonical list, when present)
+#   2. scaling_boost_frequencies unioned with #1 (boost OPPs, when present)
+#   3. stats/time_in_state first column   (every real OPP the governor accepts;
+#      newer Qualcomm/GKI kernels drop scaling_available_frequencies but keep
+#      this table — the POCO F7 Pro / SD 8 Gen 3 case)
+#   4. {cpuinfo_min_freq, cpuinfo_max_freq} as a two-point set (last resort so a
+#      min/max clamp is still offered; every cpufreq policy exposes these)
+# The result is ALWAYS a subset of frequencies the kernel itself advertises, so
+# snap_to_set can never produce an out-of-range write (M7 preserved).
+cpu_avail_freqs() {
+  _cav_layout=$1
+  _cav_idx=$2
+
+  _cav_out=$(read_node "$(_cpu_freq_path "$_cav_layout" "$_cav_idx" scaling_available_frequencies)" 2>/dev/null || echo '')
+  _cav_boost=$(read_node "$(_cpu_freq_path "$_cav_layout" "$_cav_idx" scaling_boost_frequencies)" 2>/dev/null || echo '')
+  if [ -n "$_cav_boost" ]; then
+    _cav_out="$_cav_out $_cav_boost"
+  fi
+  if _cpu_has_uint "$_cav_out"; then
+    _cpu_norm_uint_set "$_cav_out"
+    return 0
+  fi
+
+  # time_in_state: "<freq> <ticks>" per line — take column 1 (the OPP freq).
+  _cav_tis=$(read_node "$(_cpu_freq_path "$_cav_layout" "$_cav_idx" stats/time_in_state)" 2>/dev/null || echo '')
+  if [ -n "$_cav_tis" ]; then
+    _cav_freqs=$(printf '%s\n' "$_cav_tis" | while IFS= read -r _cav_l; do
+      _cav_f=${_cav_l%% *}
+      case "$_cav_f" in ''|*[!0-9]*) continue ;; esac
+      printf '%s ' "$_cav_f"
+    done)
+    if _cpu_has_uint "$_cav_freqs"; then
+      _cpu_norm_uint_set "$_cav_freqs"
+      return 0
+    fi
+  fi
+
+  # Last resort: cpuinfo bounds as a two-point {min,max} set.
+  _cav_lo=$(read_node "$(_cpu_freq_path "$_cav_layout" "$_cav_idx" cpuinfo_min_freq)" 2>/dev/null || echo '')
+  _cav_hi=$(read_node "$(_cpu_freq_path "$_cav_layout" "$_cav_idx" cpuinfo_max_freq)" 2>/dev/null || echo '')
+  case "$_cav_lo" in ''|*[!0-9]*) _cav_lo='' ;; esac
+  case "$_cav_hi" in ''|*[!0-9]*) _cav_hi='' ;; esac
+  if [ -n "$_cav_lo" ] && [ -n "$_cav_hi" ]; then
+    if [ "$_cav_lo" = "$_cav_hi" ]; then
+      printf '%s' "$_cav_lo"
+    else
+      _cpu_norm_uint_set "$_cav_lo $_cav_hi"
+    fi
+    return 0
+  fi
+  return 1
+}
+
+# _cpu_has_uint <set> — true if the whitespace set has >=1 numeric member.
+_cpu_has_uint() {
+  for _chu in $1; do
+    case "$_chu" in ''|*[!0-9]*) continue ;; esac
+    return 0
+  done
+  return 1
+}
+
+# _cpu_norm_uint_set <set> — print unique numeric members, ascending, space-sep.
+# Globbing is disabled process-wide (core.sh `set -f`), so the unquoted split of
+# $1 here only word-splits on IFS — an input token can never expand to a path.
+_cpu_norm_uint_set() {
+  _cnu_lines=''
+  for _cnu in $1; do
+    case "$_cnu" in ''|*[!0-9]*) continue ;; esac
+    _cnu_lines="$_cnu_lines$_cnu
+"
+  done
+  [ -n "$_cnu_lines" ] || return 0
+  printf '%s' "$_cnu_lines" | sort -n -u | tr '\n' ' ' | sed 's/ $//'
+}
+
 # All cpuN directory indices (for online counting), one per line.
 _cpu_all_indices() {
   find "$VC_SYSFS_ROOT/devices/system/cpu" -maxdepth 1 -type d \
@@ -147,8 +226,9 @@ _cpu_apply_freq_one() {
   _which=$3
   _req=$4
 
-  _availp=$(_cpu_freq_path "$_layout" "$_idx" scaling_available_frequencies)
-  _avail=$(read_node "$_availp" 2>/dev/null) || return 1
+  # Discover this policy's real OPP set from the device's own nodes (with a
+  # fallback chain for kernels that omit scaling_available_frequencies).
+  _avail=$(cpu_avail_freqs "$_layout" "$_idx") || return 1
   [ -n "$_avail" ] || return 1
 
   _snapped=$(snap_to_set "$_req" "$_avail") || return 1
@@ -287,7 +367,9 @@ domain_get_cpu() {
     _min=$(read_node "$(_cpu_freq_path "$_layout" "$_i" scaling_min_freq)" 2>/dev/null || echo 0)
     _max=$(read_node "$(_cpu_freq_path "$_layout" "$_i" scaling_max_freq)" 2>/dev/null || echo 0)
     _gov=$(read_node "$(_cpu_freq_path "$_layout" "$_i" scaling_governor)" 2>/dev/null || echo '')
-    _af=$(read_node "$(_cpu_freq_path "$_layout" "$_i" scaling_available_frequencies)" 2>/dev/null || echo '')
+    # Derived OPP set: canonical list when present, else time_in_state / cpuinfo
+    # bounds (so devices without scaling_available_frequencies still get bins).
+    _af=$(cpu_avail_freqs "$_layout" "$_i" 2>/dev/null || echo '')
     _ag=$(read_node "$(_cpu_freq_path "$_layout" "$_i" scaling_available_governors)" 2>/dev/null || echo '')
     _is_uint "$_cur" || _cur=0
     _is_uint "$_min" || _min=0

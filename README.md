@@ -54,7 +54,7 @@ percentages, or currents** anywhere.
 | # | Group | What you can do | Backed by |
 |---|-------|-----------------|-----------|
 | 1 | **CPU** | Per-policy min/max frequency, governor, core online/offline | `cpufreq/policyN/*` (GKI) or `cpuN/cpufreq/*` (legacy) |
-| 2 | **GPU** | Max frequency, governor | kgsl / devfreq `*.gpu` |
+| 2 | **GPU** | Max frequency, governor | kgsl / devfreq `*.gpu` / `*.qcom,kgsl-3d0` (Adreno) |
 | 3 | **Charge** | Charge limit %, current limit (µA), guarded charge-bypass | vendor charge nodes (probed) |
 | 4 | **Thermal** | Relax throttling within a bounded, floor-protected profile set | `thermal_zoneN/mode`, `cooling_deviceN/cur_state` |
 | 5 | **Screen** | Brightness, refresh rate, resolution mode | backlight nodes + `settings` |
@@ -143,7 +143,12 @@ not the UI.
 authoritative feature map. A feature whose node is absent is **disabled and
 greyed out** in the UI — never "best-guessed". Ranges come from the device's own
 `*_available_frequencies` / `min` / `max` nodes; there are **no hardcoded
-absolute values**.
+absolute values**. On kernels that omit `scaling_available_frequencies` (e.g.
+Snapdragon 8 Gen 3 / HyperOS builds such as the POCO F7 Pro), the CPU
+operating-point set is derived from the device's own `stats/time_in_state`
+table, then from the `cpuinfo_min/max_freq` bounds — still the device's real
+DVFS points, never a hardcoded list. GPU devfreq is detected across the legacy
+`*.gpu`, the Qualcomm `*.qcom,kgsl-3d0`, and the `kgsl-3d0/devfreq` layouts.
 
 ### Value clamping
 

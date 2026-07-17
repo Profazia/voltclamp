@@ -98,6 +98,16 @@ registerPanel({
             onCommit: (khz) => void apply(status, () => vcSet("cpu.minfreq", String(khz)), "Min frequency applied"),
           });
           cpuChildren.push(maxCtl.field, minCtl.field);
+        } else if (caps.isSupported("cpu.freq") && freqs.length === 1) {
+          // Single fixed operating point (kernel exposes one OPP / min==max):
+          // nothing to scale, but the domain is supported — show it, don't hide.
+          cpuChildren.push(
+            Field({
+              label: "Frequency",
+              hint: "This device exposes a single fixed CPU operating point; there is no range to scale.",
+              control: h("span", { class: "vcp-tag", text: `${khzToMhz(freqs[0])} MHz` }),
+            }),
+          );
         } else {
           cpuChildren.push(unsupportedBanner("Frequency scaling"));
         }
